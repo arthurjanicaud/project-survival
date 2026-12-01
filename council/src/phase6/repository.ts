@@ -9,7 +9,7 @@ import {qualify} from './data';
 
 export class Phase6Repository {
  readonly db:DatabaseSync;
- constructor(path:string){mkdirSync(dirname(path),{recursive:true});if(existsSync(path)){const probe=new DatabaseSync(path,{readOnly:true});try{if(probe.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('ledger','agents','positions')").all().length)throw Error('LEGACY_DATABASE_ISOLATION_REQUIRED');}finally{probe.close();}}this.db=new DatabaseSync(path);this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;');for(const file of ['001.sql','002.sql','003.sql'])this.db.exec(readFileSync(new URL('./migrations/'+file,import.meta.url),'utf8'));}
+ constructor(path:string){mkdirSync(dirname(path),{recursive:true});if(existsSync(path)){const probe=new DatabaseSync(path,{readOnly:true});try{if(probe.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('ledger','agents','positions')").all().length)throw Error('LEGACY_DATABASE_ISOLATION_REQUIRED');}finally{probe.close();}}this.db=new DatabaseSync(path);this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;');for(const file of ['001.sql','002.sql','003.sql','004.sql'])this.db.exec(readFileSync(new URL('./migrations/'+file,import.meta.url),'utf8'));}
  rows(q:string,...args:any[]):any[]{return this.db.prepare(q).all(...args);}
  one(q:string,...args:any[]):any{return this.db.prepare(q).get(...args);}
  run(q:string,...args:any[]){return this.db.prepare(q).run(...args);}

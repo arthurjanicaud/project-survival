@@ -9,10 +9,12 @@ import type {Phase6Azure} from './azure';
 import {digest,type Observation} from './schema';
 import {recordLabel} from './reporting';
 import {markPortfolios} from './valuation';
+import {closeCalendar} from './launch';
 const key=(s:string)=>s.normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
 const leagues:Record<string,string>={nba:'basketball/nba',wnba:'basketball/wnba',epl:'soccer/eng.1',lal:'soccer/esp.1',bund:'soccer/ger.1',bun:'soccer/ger.1',lig1:'soccer/fra.1',ita:'soccer/ita.1',mls:'soccer/usa.1'};
 export async function collectResearch(repo:Phase6Repository,experiment:string,transport:typeof fetch=fetch,options:{azure?:Phase6Azure;council?:boolean}={}){
  const e=repo.experiment(experiment);if(e.mode==='FIXTURE')throw Error('REAL_COLLECTION_FORBIDS_FIXTURE_DATABASE');
+ closeCalendar(repo,experiment);
  const runtime=new Phase6Runtime(repo,experiment),store=new PublicDataStore(repo);store.set('runtime:backend','github-sqlite');const markets=new Markets(store as unknown as Repository,providerTransport(repo,transport));
  const slot=new Date(Math.floor(Date.now()/600000)*600000).toISOString();
  for(const domain of CATEGORIES)runtime.enqueue(domain,'COLLECT',{domain},experiment+':collect:'+domain+':'+slot);
@@ -24,6 +26,8 @@ export async function collectResearch(repo:Phase6Repository,experiment:string,tr
   repo.event(job.id+':discovered',experiment,'DISCOVERY',{domain:job.domain,count:raw.length,eligible:available.length});
   // Bounded fresh market packets; the queue gives every domain its own turn.
   for(const candidate of available.slice(0,2)){
+   // Detail responses may omit event tags; retain the independently discovered category/identity.
+   store.saveMarket(candidate);
    const m=await markets.inspect(candidate.id,true);store.saveMarket(m);
    const sources=await markets.evidence(m),cutoff=new Date().toISOString(),entities=Object.values(m.outcome_labels||{}).map(v=>'unmatched:'+v);
    let observations:Observation[]=sources.map(s=>({id:digest({source:s.id,fetched_at:s.fetched_at}),source:s.provider,url:s.url,published_at:null,available_at:s.fetched_at,fetched_at:s.fetched_at,event_at:m.start_at||m.event_end_at,event_id:m.group,entities,version:digest(s.text),quality:s.status==='VERIFIED'?.5:0,coverage:0,status:s.status==='VERIFIED'?'PARTIAL':'UNAVAILABLE',values:{excerpt:s.text,scope:'Unqualified source; not a model feature dataset.'},licence_reference:s.url}));

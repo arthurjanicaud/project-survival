@@ -11,9 +11,10 @@ import {matchContract} from './identity';
 import {Phase6Azure,ForecastOpinion} from './azure';
 import {Review,reviewDossier} from './council';
 import {independentContext} from './context';
+import {calibrated} from './launch';
 
 const root=fileURLToPath(new URL('../../../',import.meta.url));
-const quantCode=digest(readFileSync(join(root,'quant/models.py'),'utf8'));
+const quantCode=digest(readFileSync(join(root,'quant/models.py'),'utf8').replace(/\r\n/g,'\n'));
 export async function computeQuant(request:unknown){
  const python=process.env.SURVIVAL_PYTHON||(process.platform==='win32'&&existsSync(join(root,'.venv/Scripts/python.exe'))?join(root,'.venv/Scripts/python.exe'):'python3');
  // Bound argv/context size; no secrets are sent to the model process.
@@ -49,11 +50,15 @@ export async function evaluateFrame(repo:Phase6Repository,experiment:string,inpu
  const pHybrid=hybrid?.status==='VALIDATED'&&pQuant!==null&&llm?.probability!==null&&llm?.probability!==undefined&&pMarket!==null&&Array.isArray(hybrid.weights)&&hybrid.weights.length===3&&hybrid.weights.every((w:number)=>Number.isFinite(w)&&w>=0)&&Math.abs(hybrid.weights.reduce((a:number,b:number)=>a+b,0)-1)<1e-10?hybrid.weights[0]*pMarket+hybrid.weights[1]*pQuant+hybrid.weights[2]*llm.probability:null;
  const scope=Object.fromEntries(['competition','surface','best_of','game_version','model'].filter(k=>input.parameters[k]!==undefined).map(k=>[k,input.parameters[k]]));
  const modelVersion=digest({domain:input.market.category,quant_code:quantCode,scope});
+ const championRow=repo.one('SELECT payload FROM p6_meta WHERE key=?','frozen:champions:'+experiment),championId=championRow?JSON.parse(championRow.payload)[input.market.category]:null;
+ const champion=championId?repo.method(championId):null;
+ const mainQualified=!!champion&&champion.status==='APPROVED'&&champion.payload.quant_code===quantCode&&digest(champion.payload.scope)===digest(scope)&&!!champion.payload.validation_certificate;
+ const pCalibrated=mainQualified?calibrated(champion.payload.calibrator,pQuant):null;
  const outputs=[];
  for(const portfolio of Portfolios){
-  const method=input.market.category+':'+portfolio+':'+modelVersion.slice(0,16);repo.registerMethod(method,{domain:input.market.category,portfolio,version:modelVersion,quant_code:quantCode,scope,status_note:'No approval by implementation'});
-  const probability=portfolio==='SHADOW_QUANT'?pQuant:portfolio==='SHADOW_BASELINE'?pMarket:portfolio==='SHADOW_LLM'?llm?.probability??null:portfolio==='SHADOW_HYBRID'?pHybrid:null;
-  const values={p_market:pMarket,p_model_raw:pQuant,p_model_calibrated:null,p_llm_raw:llm?.probability??null,p_hybrid:pHybrid,p_yes:probability,uncertainty:null,model_version:modelVersion,quant_result:result,hybrid_weights:hybrid?.weights??null,hybrid_note:'Combination requires an imported validation artifact; no fabricated hybrid forecast.',llm_status:llmStatus,llm_reason:llm?.reason??null,llm_origin:llmOrigin,llm_model:options.azure?.identity()??null};
+  const method=portfolio==='MAIN'&&championId?championId:input.market.category+':'+portfolio+':'+modelVersion.slice(0,16);if(!(portfolio==='MAIN'&&championId))repo.registerMethod(method,{domain:input.market.category,portfolio,version:modelVersion,quant_code:quantCode,scope,status_note:'No approval by implementation'});
+  const probability=portfolio==='MAIN'?pCalibrated:portfolio==='SHADOW_QUANT'?pQuant:portfolio==='SHADOW_BASELINE'?pMarket:portfolio==='SHADOW_LLM'?llm?.probability??null:portfolio==='SHADOW_HYBRID'?pHybrid:null;
+  const values={p_market:pMarket,p_model_raw:pQuant,p_model_calibrated:pCalibrated,p_llm_raw:llm?.probability??null,p_hybrid:pHybrid,p_yes:probability,uncertainty:null,model_version:modelVersion,quant_result:result,hybrid_weights:hybrid?.weights??null,hybrid_note:'Combination requires an imported validation artifact; no fabricated hybrid forecast.',llm_status:llmStatus,llm_reason:llm?.reason??null,llm_origin:llmOrigin,llm_model:options.azure?.identity()??null};
   repo.saveForecast(f.id,method,portfolio,values);const id=digest({experiment,portfolio,frame:f.id});
   const previous=repo.one('SELECT state FROM p6_decisions WHERE id=?',id);if(previous&&['EXECUTED','OBSERVATION_ONLY','REJECTED','EXPIRED','QUARANTINED'].includes(previous.state)){outputs.push({portfolio,state:previous.state,duplicate:true});continue;}
   const sequence=['DISCOVERED','DATA_PENDING','DATA_VALIDATED','FORECAST_COMPUTED','CALIBRATION_CHECKED','PROPOSAL_READY','REVIEWED','RISK_CHECKED','EXECUTION_CHECKED','EXECUTED'];
@@ -65,13 +70,14 @@ export async function evaluateFrame(repo:Phase6Repository,experiment:string,inpu
   if(f.payload.quality.status!=='VALIDATED'){end(f.payload.quality.code||'SOURCE_INSUFFICIENT');continue;}
   if(!contract.ok){end(contract.code!);continue;}
   advance('DATA_VALIDATED');
-  if(portfolio==='MAIN'){end('MODEL_UNVALIDATED');continue;}
+  if(portfolio==='MAIN'&&!mainQualified){end('MODEL_UNVALIDATED');continue;}
   if(portfolio==='SHADOW_CASH'){end('CASH_REFERENCE');continue;}
   if(probability===null){end(portfolio==='SHADOW_LLM'?llmStatus:'NO_SUPPORTED_FORECAST');continue;}
   advance('FORECAST_COMPUTED');advance('CALIBRATION_CHECKED');
   const choices=(['YES','NO'] as const).flatMap(side=>{const b=input.market.books[side];if(!b?.asks.length)return [];const price=D(b.asks[0].price),p=side==='YES'?probability:1-probability,fee=D(b.fee_rate).mul(price.mul(D(1).minus(price)).pow(b.fee_exponent));return [{side,book:b,price,p,edge:D(p).minus(price).minus(fee)}];}).sort((a,b)=>b.edge.cmp(a.edge));
   const choice=choices[0];if(!choice||choice.edge.lt(e.policy.minimum_edge)){end('NO_DEMONSTRATED_EDGE');continue;}
-  if(e.mode!=='FIXTURE'||e.status!=='RUNNING'){end('RESEARCH_UNFUNDED');continue;}
+  if(!['FIXTURE','LIVE'].includes(e.mode)||e.status!=='RUNNING'){end('RESEARCH_UNFUNDED');continue;}
+  if(portfolio==='MAIN'&&(!options.council||!options.azure)){end('COUNCIL_UNAVAILABLE');continue;}
   advance('PROPOSAL_READY');
   if(options.council&&options.azure){const proposal={market:input.market.id,side:choice.side,amount:D('10').mul(e.fx).toFixed(),limit:choice.price.toFixed(),version:1,model_probability:probability};const reviewed=await reviewDossier(repo,f.id,proposal,{observations:input.observations,forecast:values,exposure:repo.snapshot(experiment).portfolios.find(p=>p.id===portfolio)},(actor,context)=>options.azure!.ask(f.id,actor,context,Review));if(reviewed.tally.decision!=='APPROVE'){end('COUNCIL_'+reviewed.tally.decision);continue;}advance('REVIEWED',reviewed);}
   else advance('REVIEWED',{...values,review:'Deterministic fixture-only path; no fabricated council speeches or votes.'});
