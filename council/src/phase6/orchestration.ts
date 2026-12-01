@@ -1,0 +1,87 @@
+import {spawn} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+import {existsSync,readFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {D,execute} from '../finance';
+import type {Market} from '../domain';
+import {frame} from './data';
+import {Portfolios,digest,type Observation} from './schema';
+import {Phase6Repository} from './repository';
+import {matchContract} from './identity';
+import {Phase6Azure,ForecastOpinion} from './azure';
+import {Review,reviewDossier} from './council';
+import {independentContext} from './context';
+
+const root=fileURLToPath(new URL('../../../',import.meta.url));
+const quantCode=digest(readFileSync(join(root,'quant/models.py'),'utf8'));
+export async function computeQuant(request:unknown){
+ const python=process.env.SURVIVAL_PYTHON||(process.platform==='win32'&&existsSync(join(root,'.venv/Scripts/python.exe'))?join(root,'.venv/Scripts/python.exe'):'python3');
+ // Bound argv/context size; no secrets are sent to the model process.
+ const input=JSON.stringify(request);if(input.length>500000)throw Error('QUANT_INPUT_TOO_LARGE');
+ const env=Object.fromEntries(Object.entries(process.env).filter(([k,v])=>typeof v==='string'&&!/(TOKEN|PASSWORD|SECRET|API_KEY|STATE_KEY)/.test(k))) as Record<string,string>;
+ return await new Promise<any>((resolve,reject)=>{
+  const child=spawn(python,['-m','quant.cli'],{cwd:root,env,windowsHide:true,stdio:['pipe','pipe','pipe']});let stdout='',stderr='';const timer=setTimeout(()=>{child.kill();reject(Error('QUANT_TIMEOUT'));},30000);
+  child.stdout.on('data',chunk=>{stdout+=chunk;if(stdout.length>1000000){child.kill();reject(Error('QUANT_OUTPUT_TOO_LARGE'));}});child.stderr.on('data',chunk=>{stderr=(stderr+chunk).slice(-2000);});child.stdin.on('error',()=>{});
+  child.on('error',e=>{clearTimeout(timer);reject(e);});child.on('close',code=>{clearTimeout(timer);try{if(!stdout.trim())throw Error('QUANT_EMPTY_RESPONSE:exit='+code);const result=JSON.parse(stdout);if(code!==0||!result.ok)throw Error('QUANT_REJECTED_INPUT:'+String(result.code||code));resolve(result.result);}catch(error){reject(error);}});child.stdin.end(input);
+ });
+}
+export type FrameInput={cutoff:string;market:Market;observations:Observation[];entities:string[];history:any[];parameters:Record<string,unknown>;target?:'HOME'|'DRAW'|'AWAY'|number;contract?:unknown};
+export async function evaluateFrame(repo:Phase6Repository,experiment:string,input:FrameInput,options:{azure?:Phase6Azure;council?:boolean}={}){
+ const e=repo.experiment(experiment);if(e.mode!=='FIXTURE'&&Date.parse(input.cutoff)>Date.now())throw Error('FUTURE_DECISION_CUTOFF');
+ const contract=matchContract(input.market,input.entities,input.observations,input.contract,input.parameters,input.target);
+ const historyHash=repo.putDataset(input.history,input.cutoff);
+ const f=frame(input.cutoff,input.market,input.observations,input.market.group,input.entities,{history_hash:historyHash,quant_code:quantCode,parameters:input.parameters,target:input.target??null,contract:input.contract??null});repo.putFrame(f);
+ const baselineBook=input.market.books.YES;
+ const baselineAge=baselineBook?(Date.parse(input.cutoff)-Date.parse(baselineBook.observed_at))/1000:null;
+ const pMarket=baselineBook?.asks[0]&&baselineBook?.bids[0]&&baselineAge!==null&&baselineAge>=0&&baselineAge<=e.policy.maximum_book_age_seconds&&D(baselineBook.bids[0].price).lte(baselineBook.asks[0].price)?D(baselineBook.asks[0].price).plus(baselineBook.bids[0].price).div(2).toNumber():null;
+ let result:any={probability:null,reason:'SOURCE_INSUFFICIENT',registry_status:'RESEARCH'};
+ if(f.payload.quality.status==='VALIDATED'&&contract.ok)result=await computeQuant({domain:input.market.category,history:input.history,parameters:input.parameters,cutoff:input.cutoff});
+ let pQuant:number|null=typeof result.probability==='number'?result.probability:null;
+ if(result.probabilities&&input.target!==undefined)pQuant=result.probabilities[input.target]??null;
+ let llm:any=null,llmStatus='AZURE_BUDGET_NOT_APPROVED',llmOrigin:any=null;
+ if(options.azure&&contract.ok&&f.payload.quality.status==='VALIDATED'){
+  try{const packed=independentContext(input),cacheKey='llm-material:'+digest({material:packed.material,model:options.azure.identity()}),prior=repo.one('SELECT payload FROM p6_meta WHERE key=?',cacheKey);
+   if(prior){const stored=JSON.parse(prior.payload);llm=stored.value;llmOrigin={frame:stored.frame,at:stored.at};llmStatus=stored.frame===f.id?'MEASURED':'REUSED_UNCHANGED_FACTS';}
+   else{llm=await options.azure.ask(f.id,'SPECIALIST_FORECAST',packed.context,ForecastOpinion);if(llm.source_ids.some((id:string)=>!input.observations.some(o=>o.id===id)))throw Error('UNKNOWN_CITATION');llmStatus='MEASURED';llmOrigin={frame:f.id,at:input.cutoff};repo.run('INSERT INTO p6_meta VALUES(?,?)',cacheKey,JSON.stringify({value:llm,...llmOrigin}));}
+  }catch(error){llm=null;llmStatus=String(error).replace(/^Error: /,'');}
+ }
+ const hybridRow=repo.one("SELECT payload FROM p6_meta WHERE key=?",'validated-hybrid:'+input.market.category),hybrid=hybridRow?JSON.parse(hybridRow.payload):null;
+ const pHybrid=hybrid?.status==='VALIDATED'&&pQuant!==null&&llm?.probability!==null&&llm?.probability!==undefined&&pMarket!==null&&Array.isArray(hybrid.weights)&&hybrid.weights.length===3&&hybrid.weights.every((w:number)=>Number.isFinite(w)&&w>=0)&&Math.abs(hybrid.weights.reduce((a:number,b:number)=>a+b,0)-1)<1e-10?hybrid.weights[0]*pMarket+hybrid.weights[1]*pQuant+hybrid.weights[2]*llm.probability:null;
+ const scope=Object.fromEntries(['competition','surface','best_of','game_version','model'].filter(k=>input.parameters[k]!==undefined).map(k=>[k,input.parameters[k]]));
+ const modelVersion=digest({domain:input.market.category,quant_code:quantCode,scope});
+ const outputs=[];
+ for(const portfolio of Portfolios){
+  const method=input.market.category+':'+portfolio+':'+modelVersion.slice(0,16);repo.registerMethod(method,{domain:input.market.category,portfolio,version:modelVersion,quant_code:quantCode,scope,status_note:'No approval by implementation'});
+  const probability=portfolio==='SHADOW_QUANT'?pQuant:portfolio==='SHADOW_BASELINE'?pMarket:portfolio==='SHADOW_LLM'?llm?.probability??null:portfolio==='SHADOW_HYBRID'?pHybrid:null;
+  const values={p_market:pMarket,p_model_raw:pQuant,p_model_calibrated:null,p_llm_raw:llm?.probability??null,p_hybrid:pHybrid,p_yes:probability,uncertainty:null,model_version:modelVersion,quant_result:result,hybrid_weights:hybrid?.weights??null,hybrid_note:'Combination requires an imported validation artifact; no fabricated hybrid forecast.',llm_status:llmStatus,llm_reason:llm?.reason??null,llm_origin:llmOrigin,llm_model:options.azure?.identity()??null};
+  repo.saveForecast(f.id,method,portfolio,values);const id=digest({experiment,portfolio,frame:f.id});
+  const previous=repo.one('SELECT state FROM p6_decisions WHERE id=?',id);if(previous&&['EXECUTED','OBSERVATION_ONLY','REJECTED','EXPIRED','QUARANTINED'].includes(previous.state)){outputs.push({portfolio,state:previous.state,duplicate:true});continue;}
+  const sequence=['DISCOVERED','DATA_PENDING','DATA_VALIDATED','FORECAST_COMPUTED','CALIBRATION_CHECKED','PROPOSAL_READY','REVIEWED','RISK_CHECKED','EXECUTION_CHECKED','EXECUTED'];
+  const advance=(state:any,payload:any=values)=>{const old=repo.one('SELECT state FROM p6_decisions WHERE id=?',id);if(!old||sequence.indexOf(old.state)<sequence.indexOf(state))repo.transition(id,experiment,portfolio,f.id,state,null,payload);};
+  if(repo.one('SELECT id FROM p6_positions WHERE id=?',id)){for(const state of sequence)advance(state,{recovered_position:id});outputs.push({portfolio,state:'EXECUTED',recovered:true});continue;}
+  advance('DISCOVERED');
+  const end=(code:string)=>{repo.transition(id,experiment,portfolio,f.id,'OBSERVATION_ONLY',code,values);outputs.push({portfolio,code});};
+  advance('DATA_PENDING');
+  if(f.payload.quality.status!=='VALIDATED'){end(f.payload.quality.code||'SOURCE_INSUFFICIENT');continue;}
+  if(!contract.ok){end(contract.code!);continue;}
+  advance('DATA_VALIDATED');
+  if(portfolio==='MAIN'){end('MODEL_UNVALIDATED');continue;}
+  if(portfolio==='SHADOW_CASH'){end('CASH_REFERENCE');continue;}
+  if(probability===null){end(portfolio==='SHADOW_LLM'?llmStatus:'NO_SUPPORTED_FORECAST');continue;}
+  advance('FORECAST_COMPUTED');advance('CALIBRATION_CHECKED');
+  const choices=(['YES','NO'] as const).flatMap(side=>{const b=input.market.books[side];if(!b?.asks.length)return [];const price=D(b.asks[0].price),p=side==='YES'?probability:1-probability,fee=D(b.fee_rate).mul(price.mul(D(1).minus(price)).pow(b.fee_exponent));return [{side,book:b,price,p,edge:D(p).minus(price).minus(fee)}];}).sort((a,b)=>b.edge.cmp(a.edge));
+  const choice=choices[0];if(!choice||choice.edge.lt(e.policy.minimum_edge)){end('NO_DEMONSTRATED_EDGE');continue;}
+  if(e.mode!=='FIXTURE'||e.status!=='RUNNING'){end('RESEARCH_UNFUNDED');continue;}
+  advance('PROPOSAL_READY');
+  if(options.council&&options.azure){const proposal={market:input.market.id,side:choice.side,amount:D('10').mul(e.fx).toFixed(),limit:choice.price.toFixed(),version:1,model_probability:probability};const reviewed=await reviewDossier(repo,f.id,proposal,{observations:input.observations,forecast:values,exposure:repo.snapshot(experiment).portfolios.find(p=>p.id===portfolio)},(actor,context)=>options.azure!.ask(f.id,actor,context,Review));if(reviewed.tally.decision!=='APPROVE'){end('COUNCIL_'+reviewed.tally.decision);continue;}advance('REVIEWED',reviewed);}
+  else advance('REVIEWED',{...values,review:'Deterministic fixture-only path; no fabricated council speeches or votes.'});
+  try{
+   const preview=execute(choice.book,D('10').mul(e.fx).toFixed(),choice.price.toFixed(),input.cutoff);if(!preview.fills.length){end(preview.reason);continue;}
+   const exposure={cost:preview.spent,domain:input.market.category,event:input.market.group,sources:[...new Set(input.observations.map(o=>o.source))],model:modelVersion,method};
+   const risk=repo.exposure(experiment,portfolio,method,input.cutoff,exposure);if(!risk.allowed)throw Error(risk.code!);advance('RISK_CHECKED',risk);advance('EXECUTION_CHECKED',preview);
+   const execution=repo.buy({id,experiment,portfolio,market:input.market.id,event:input.market.group,method,frame:f.id,side:choice.side,stake:D('10').mul(e.fx).toFixed(),limit:choice.price.toFixed(),probability:choice.p,exposure:{cost:'0',domain:input.market.category,event:input.market.group,sources:[...new Set(input.observations.map(o=>o.source))],model:modelVersion,method},book:choice.book,at:input.cutoff,event_end_at:input.market.event_end_at});
+   if('fills' in execution&&execution.fills.length){repo.transition(id,experiment,portfolio,f.id,'EXECUTED',null,execution);outputs.push({portfolio,execution});}else end('INSUFFICIENT_LIQUIDITY');
+  }catch(error){repo.transition(id,experiment,portfolio,f.id,'REJECTED',String(error).replace(/^Error: /,''),values);outputs.push({portfolio,error:String(error)});}
+ }
+ return {frame:f.id,quality:f.payload.quality,outputs};
+}

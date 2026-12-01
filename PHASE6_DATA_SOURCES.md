@@ -1,5 +1,11 @@
 # Phase 6 — sources et qualification
 
+## Mise à jour du développement — 1 décembre 2026
+
+`schema.ts`, `data.ts`, `identity.ts`, `providers.ts` et `collector.ts` existent. Les récupérations récentes ne réécrivent pas la première disponibilité d'une version de résultat ; les datasets complets sont conservés par hash. Les identités ESPN football/basketball exigent une rencontre unique, des alias officiels exacts et un horaire à 15 minutes près ; pas de rapprochement flou. Les autres connecteurs restent partiels pour les features historiques ; aucun 50 % de remplacement. L'essai local du collecteur échoue sur Polymarket et enregistre INCOMPLETE_PROVIDER_CYCLE ; les cinq files n'ont pas abouti. Cela ne démontre ni un blocage géographique ni une disponibilité depuis GitHub.
+
+Les sections suivantes conservent le constat et le protocole de l’audit initial.
+
 Sondes réellement exécutées le 1 décembre : voir `output/phase6-audit/verification.json`. Aucun LLM appelé pour ces sondes. Un HTTP 200 ne valide ni le contenu ni un modèle.
 
 | Fournisseur | Sonde locale | Usage constaté | Limite avant qualification MAIN |

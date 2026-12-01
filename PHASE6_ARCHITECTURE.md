@@ -1,5 +1,11 @@
 # Phase 6 — architecture cible
 
+## Mise à jour du développement — 1 décembre 2026
+
+Implémentation : nouveau moteur isolé TypeScript/SQLite et bibliothèque quant Python appelée par un sous-processus JSON borné. Le calcul monétaire réutilise `council/src/finance.ts`, dont les 65 achats archivés de phase 5 sont reproduits, plutôt que réécrire un troisième simulateur. Migrations p6_ séparées, aucune migration Supabase. Les données d'entrée complètes sont conservées dans p6_datasets ; les frames référencent leur empreinte. Les appels Azure, notifications et données publiques ont des adaptateurs distincts. La CLI de développement n'expose aucun START. La publication durable GitHub et le chemin MAIN certifié restent à terminer avant usage officiel.
+
+Les sections suivantes conservent le constat et le protocole de l’audit initial.
+
 Statut : conception issue de l'audit, non déployée. MAIN non autorisé.
 
 ## Conserver et isoler

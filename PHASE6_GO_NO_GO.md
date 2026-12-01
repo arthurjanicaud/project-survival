@@ -1,5 +1,11 @@
 # Phase 6 — décision de lancement
 
+## Mise à jour du développement — 1 décembre 2026
+
+État après implémentation initiale : **NO GO MAIN**, aucun START. OK local : six comptes isolés, moteur monétaire, garde de méthodes non approuvées, contrôles de risque et de fraîcheur, sauvegarde/restauration, tests de panne, dashboard connecté et essais Azure dans une base de validation. Budget tests approuvé : 300 EUR de crédits existants, confirmé par le propriétaire. BLOQUANTS : données complètes par domaine, intégration champion/calibration MAIN et comparateurs investis, réservations concurrentes, arbitrages/amendements persistants, publication/restore GitHub, vrai échantillon TEST, ablations après frais, endurance représentative 48–72 h, budget de la semaine et autorisation explicite. Aucun gain de fiabilité locale n'autorise à déclarer une capacité à battre le marché.
+
+Les sections suivantes conservent le constat et le protocole de l’audit initial.
+
 Date : 1 décembre 2026. **NO GO MAIN. NO START exécuté.** Les documents sont livrés ; la reconstruction applicative et ses validations restent à réaliser.
 
 | Précondition | Preuve actuelle | Statut |

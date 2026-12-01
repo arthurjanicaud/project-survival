@@ -4,6 +4,7 @@ import os
 import subprocess
 import threading
 import time
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -11,11 +12,13 @@ import httpx
 
 from operations.actions_council import ROOT, needs_host, service_pass
 from operations.council_collect import notifications, research
+from operations.runner_lifecycle import read_json, HostCompleted, completion, drain
 
 
 def main():
     env = {**os.environ, 'COUNCIL_API_URL': 'http://127.0.0.1:8790'}
     os.environ['COUNCIL_API_URL'] = env['COUNCIL_API_URL']
+    env['COUNCIL_RUNNER_ID'] = uuid.uuid4().hex
     env['COUNCIL_CODE_VERSION'] = subprocess.check_output(
         ['git', 'rev-parse', 'HEAD:council/src'], cwd=ROOT, text=True).strip()
     action = env.get('COUNCIL_ACTION', 'cycle')
@@ -40,9 +43,8 @@ def main():
     try:
         with httpx.Client(timeout=120, headers={'Authorization': 'Bearer '+env['COUNCIL_ADMIN_TOKEN']}) as client:
             def get(path, stage=scope):
-                response = client.get(env['COUNCIL_API_URL']+path, params={'stage': stage})
-                response.raise_for_status()
-                return response.json()
+                return read_json(client, env['COUNCIL_API_URL']+path, params={'stage': stage},
+                                 process=process, directory=env['COUNCIL_DATA_DIR'], runner_id=env['COUNCIL_RUNNER_ID'])
 
             def post(path, stage=scope, body=None):
                 response = client.post(env['COUNCIL_API_URL']+path, params={'stage': stage}, json=body or {})
@@ -83,6 +85,8 @@ def main():
                 try:
                     ready = get('/admin/readiness')
                     launch = get('/admin/launch-health')
+                except HostCompleted:
+                    break
                 except httpx.HTTPError as error:
                     if isinstance(error, httpx.HTTPStatusError) and error.response.status_code == 503:
                         # Natural cycle expiry also closes HTTP while the host
@@ -117,6 +121,8 @@ def main():
             process.wait(timeout=30)
             if process.returncode:
                 raise RuntimeError('Council host failed; last durable checkpoint is retained')
+            if not completion(env['COUNCIL_DATA_DIR'], env['COUNCIL_RUNNER_ID']):
+                raise RuntimeError('Host exited without final checkpoint acknowledgement')
             report = Path(env['COUNCIL_DATA_DIR'])/'validation.json'
             result = json.loads(report.read_text()) if report.exists() else {}
             print(json.dumps(result), flush=True)
@@ -131,8 +137,8 @@ def main():
         if notifier:
             notifier.join(timeout=35)
         if process.poll() is None:
-            process.terminate()
-            process.wait(timeout=30)
+            with httpx.Client(timeout=5, headers={'Authorization': 'Bearer '+env['COUNCIL_ADMIN_TOKEN']}) as closer:
+                drain(process, closer, env['COUNCIL_API_URL'])
 
 
 if __name__ == '__main__':

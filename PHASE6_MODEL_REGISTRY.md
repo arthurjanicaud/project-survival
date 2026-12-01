@@ -1,5 +1,11 @@
 # Phase 6 — registre initial des méthodes candidates
 
+## Mise à jour du développement — 1 décembre 2026
+
+Le registre persistant, les transitions autorisées, la préinscription et les contrôles de certificat sont implémentés dans registry.ts. Une méthode en quarantaine ne revient pas à APPROVED par un nouveau prompt. Les candidats sont calculés dans quant/models.py : Elo par compétition et surface, Poisson 90 minutes, distribution empirique de résidus stationnels, Elo esport filtré par roster/BO/patch. Absence d'historique comparable = null. Ni Dixon-Coles/xG, ni blessures, ni paramètres domicile ne sont inventés. Calibration logistique et poids hybrides sont appris hors TEST ; aucune validation indépendante réelle ni méthode APPROVED n'existe encore. L'import vérifié des artefacts et le choix du champion MAIN restent à finaliser.
+
+Les sections suivantes conservent le constat et le protocole de l’audit initial.
+
 **Aucune méthode APPROVED pour MAIN.** Ce registre initial ne remplace pas encore un registre persistant avec certificats. Les 0 lignes `r4_models` des phases 4/5 et les mauvais scores historiques interdisent de présenter les fonctions existantes comme des modèles validés.
 
 | ID candidat | Domaine | Méthode et données minimales | Statut initial |

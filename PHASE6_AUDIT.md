@@ -1,5 +1,11 @@
 # Phase 6 — audit de reconstruction
 
+## Mise à jour du développement — 1 décembre 2026
+
+Les protections nouvelles se trouvent dans `council/src/phase6`, sans modifier les portefeuilles historiques. Six comptes, risque déterministe, données immuables, modèles candidats, conseil versionné et tests de panne existent désormais. Ce sont des corrections en développement, pas une clôture automatique des 28 problèmes ni un déploiement officiel. Voir PHASE6_README.md pour les commandes, les limites et les raccordements restants.
+
+Les sections suivantes conservent le constat et le protocole de l’audit initial.
+
 État : 1 décembre 2026. Base applicative `1e0cfa71a5e1d0afa092e58c2170605c7bfe3d54`.
 **NO GO pour MAIN. Aucune phase 6 démarrée.** Ce document décrit l'existant et ses preuves, pas des correctifs déjà déployés.
 

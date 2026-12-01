@@ -12,3 +12,5 @@ exports/
 output/
 *.log
 .wrangler/
+frontend/public/phase6/
+frontend/public/phase6-fixture/

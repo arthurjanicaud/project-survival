@@ -1,0 +1,12 @@
+import type {FrameInput} from './orchestration';
+import {digest} from './schema';
+/** Summaries are arithmetic descriptions, never a hidden model probability or invented injury adjustment. */
+export function independentContext(input:FrameInput){
+ const rows=input.history.filter(r=>Date.parse(r.available_at)<=Date.parse(input.cutoff));
+ const history=input.entities.map(entity=>{const relevant=rows.filter(r=>[r.a,r.b,r.home,r.away].includes(entity)),wins=relevant.filter(r=>r.a===entity?r.outcome_a===1:r.b===entity?r.outcome_a===0:r.home===entity?r.home_goals>r.away_goals:r.away_goals>r.home_goals).length;
+  return {entity,comparable_rows:relevant.length,wins,scope:'Observed historical frequency, not a future win probability',recent:relevant.slice(-6).map(r=>Object.fromEntries(['event_id','event_at','available_at','domain','competition','a','b','home','away','home_goals','away_goals','outcome_a','surface','scope','best_of','game_version'].filter(k=>r[k]!==undefined).map(k=>[k,r[k]])))};});
+ const observations=input.observations.map(o=>({id:o.id,source:o.source,values:Object.fromEntries(Object.entries(o.values).filter(([key])=>!(o.source==='Polymarket'&&key==='excerpt'))),published_at:o.published_at,available_at:o.available_at}));
+ const {evidence_ids,...contract}=input.contract as any||{};
+ const material=digest({market:input.market.id,rules:input.market.description,contract,history_hash:digest(rows),facts:input.observations.map(o=>({source:o.source,version:o.version,values:o.values}))});
+ return {material,context:{task:'Prévision indépendante pour SHADOW_LLM ; aucun modèle quantitatif ni autre avis fourni.',market:input.market.question,rules:input.market.description,contract:input.contract,cutoff:input.cutoff,source_ids:input.observations.map(o=>o.id),observations,history,limitations:['Only the reported facts are known. Missing injury, lineup or roster information must stay unknown.','Recent history is a bounded excerpt. The immutable dataset hash identifies all underlying model inputs.'],dataset_hash:digest(input.history)}};
+}

@@ -1,0 +1,38 @@
+import {z} from 'zod';
+import {Phase6Repository} from './repository';
+import {digest} from './schema';
+export const MethodState=z.enum(['RESEARCH','SHADOW','VALIDATING','APPROVED','DEGRADED','QUARANTINED','DISABLED']);
+export const ValidationEvidence=z.object({
+ partition:z.literal('TEST'),independent_events:z.number().int().positive(),
+ train_end:z.iso.datetime(),validation_end:z.iso.datetime(),test_end:z.iso.datetime(),
+ dataset_hash:z.string().regex(/^[a-f0-9]{64}$/),code_hash:z.string().regex(/^[a-f0-9]{40,64}$/),
+ model_brier:z.number().nonnegative(),market_brier:z.number().nonnegative(),model_log_loss:z.number().nonnegative(),market_log_loss:z.number().nonnegative(),
+ improvement_lower95:z.number().finite(),improvement_upper95:z.number().finite(),
+ net_return:z.number().finite(),missing_books:z.number().int().nonnegative(),
+ event_purged:z.literal(true),label_availability_checked:z.literal(true),
+ development_archives:z.literal(false),report_hash:z.string().regex(/^[a-f0-9]{64}$/),
+}).strict();
+const edges:Record<string,string[]>={RESEARCH:['SHADOW','QUARANTINED','DISABLED'],SHADOW:['VALIDATING','QUARANTINED','DISABLED'],VALIDATING:['APPROVED','SHADOW','QUARANTINED','DISABLED'],APPROVED:['DEGRADED','QUARANTINED','DISABLED'],DEGRADED:['QUARANTINED','DISABLED'],QUARANTINED:['DISABLED'],DISABLED:[]};
+/** Approval protocol is preregistered once, before its test interval; never selected on results. */
+export function registerProtocol(repo:Phase6Repository,id:string,value:{registered_at:string;test_start:string;minimum_events:number;minimum_net_return:number;owner_authorized:boolean}){
+ if(!value.owner_authorized||!Number.isInteger(value.minimum_events)||value.minimum_events<30||Date.parse(value.registered_at)>=Date.parse(value.test_start)||!Number.isFinite(Date.parse(value.test_start)))throw Error('INVALID_PREREGISTRATION');
+ const key='approval-protocol:'+id,old=repo.one('SELECT payload FROM p6_meta WHERE key=?',key),payload=JSON.stringify(value);if(old&&digest(JSON.parse(old.payload))!==digest(value))throw Error('IMMUTABLE_APPROVAL_PROTOCOL');repo.run('INSERT OR IGNORE INTO p6_meta VALUES(?,?)',key,payload);
+}
+export function changeMethod(repo:Phase6Repository,id:string,state:z.infer<typeof MethodState>,evidence:unknown,at=new Date().toISOString()){
+ MethodState.parse(state);return repo.atomic(()=>{const m=repo.method(id);if(!edges[m.status]?.includes(state))throw Error('REGISTRY_TRANSITION_DENIED');
+ if(state==='APPROVED'){
+  const certificate=ValidationEvidence.parse(evidence),protocol=repo.one('SELECT payload FROM p6_meta WHERE key=?','approval-protocol:'+id);if(!protocol)throw Error('NO_PREREGISTERED_APPROVAL');const p=JSON.parse(protocol.payload);
+  if(!(Date.parse(certificate.train_end)<Date.parse(certificate.validation_end)&&Date.parse(certificate.validation_end)<=Date.parse(p.test_start)&&Date.parse(p.test_start)<Date.parse(certificate.test_end)&&Date.parse(certificate.test_end)<=Date.parse(at)))throw Error('INVALID_VALIDATION_WINDOW');
+  if(certificate.independent_events<p.minimum_events||certificate.improvement_lower95<=0||certificate.improvement_upper95<certificate.improvement_lower95||certificate.model_brier>=certificate.market_brier||certificate.model_log_loss>certificate.market_log_loss||certificate.missing_books!==0||certificate.net_return<p.minimum_net_return)throw Error('INSUFFICIENT_VALIDATION_EVIDENCE');
+  // The actual reports/data must be imported and verified, not merely asserted in a certificate.
+  const verified=repo.one('SELECT payload FROM p6_meta WHERE key=?','verified-report:'+certificate.report_hash);if(!verified||JSON.parse(verified.payload).dataset_hash!==certificate.dataset_hash)throw Error('UNVERIFIED_REPORT');
+  const payload={...m.payload,validation_certificate:certificate};repo.run('UPDATE p6_methods SET status=?,payload=?,hash=? WHERE id=?',state,JSON.stringify(payload),digest(payload),id);
+ }else repo.run('UPDATE p6_methods SET status=? WHERE id=?',state,id);
+ repo.run('INSERT INTO p6_registry_history(method,at,status,evidence) VALUES(?,?,?,?)',id,at,state,JSON.stringify(evidence));
+ });
+}
+export function monitorMethod(repo:Phase6Repository,id:string,window:{events:number;minimum_events:number;improvement_upper95:number;data_quality_failure:boolean}){
+ const method=repo.method(id);if(!['APPROVED','SHADOW','VALIDATING'].includes(method.status))return;
+ if(window.data_quality_failure)changeMethod(repo,id,'QUARANTINED',{reason:'DATA_QUALITY_FAILURE',window});
+ else if(method.status==='APPROVED'&&window.events>=window.minimum_events&&window.improvement_upper95<0)changeMethod(repo,id,'DEGRADED',{reason:'OUT_OF_SAMPLE_DEGRADATION',window});
+}

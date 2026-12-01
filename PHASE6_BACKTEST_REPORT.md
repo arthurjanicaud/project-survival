@@ -1,5 +1,11 @@
 # Phase 6 — état réel du replay et des backtests
 
+## Mise à jour du développement — 1 décembre 2026
+
+Replay exécuté : 271 opérations historiques examinées. Phase 1 : 53 achats reproduits exactement, 48 ventes hors de ce replay d'achat, 4 carnets postérieurs à l'horodatage enregistré, 3 achats désormais sous le minimum. Phase 2 : 6/6 achats identiques. Phase 3 : 90 preuves de carnet référencées mais documents non exportés ; aucune exécution reconstruite. Phase 4 : 2/2 identiques. Phase 5 : 65/65 identiques. Les prix, quantités et frais archivés sont utilisés, sans requête réseau. Résultats : output/phase6-replay/result.json. Il ne s'agit pas d'un backtest prédictif de la nouvelle architecture ; ablations et rendements nouveaux sont NOT_MEASURED. quant/experiment.py calcule les scores sur un jeu temporel fourni, mais aucun vrai TEST indépendant n'est encore constitué.
+
+Les sections suivantes conservent le constat et le protocole de l’audit initial.
+
 **Aucun rendement d'une nouvelle stratégie n'est publié : les nouveaux modèles et replays ne sont pas encore implémentés.** L'audit a reproduit la comptabilité historique, ce qui n'est pas un backtest de phase 6.
 
 | Jeu | Disponible | Fidélité possible / lacune |

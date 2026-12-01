@@ -1,5 +1,11 @@
 # Phase 6 — plan ordonné par dépendances
 
+## Mise à jour du développement — 1 décembre 2026
+
+Lots 1–2 implémentés et testés localement : reçus de checkpoint, reprise GET, six comptes, FK, journal append-only, restauration. Lots 3–10 partiellement implémentés : contrats bitemporels et modèles des cinq domaines, replay financier, évaluation temporelle, registre, risque, prévisions comparées, conseil indépendant, Azure et outbox. Lot 11 : dashboard relié à SQLite via un export réellement généré, contrôlé à 390 et 1440 px. Lot 12 : campagne de 500 processus interrompus effectuée ; endurance représentative 48–72 h non effectuée. Lot 13 : NO GO, aucune autorisation MAIN ni START exécuté. Les détails et fonctions restant à raccorder sont explicités dans PHASE6_README.md ; ce tableau n'annonce pas les 13 lots terminés.
+
+Les sections suivantes conservent le constat et le protocole de l’audit initial.
+
 État : audit livré ; travaux applicatifs suivants à réaliser, pas déclarés terminés. Les chemins nouveaux ci-dessous sont des destinations proposées.
 
 | Lot | Dépendances | Fichiers principaux | Tests et acceptation |

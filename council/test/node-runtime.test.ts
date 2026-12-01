@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,rmSync,readFileSync,writeFileSync,mkdirSync} from 'node:fs';
+import {mkdtempSync,rmSync,readFileSync,writeFileSync,mkdirSync,existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {seal,open,snapshot} from '../src/node/persistence';
@@ -35,6 +35,7 @@ test('Local host denies admin access and START; a restart never credits a fund',
    const demands=await fetch('http://127.0.0.1:'+port+'/admin/research-demands',{headers:{Authorization:'Bearer test-local-admin'}});const body:any=await demands.json();assert.equal(body.requests.length,1);assert.match(body.requests[0].url,/espn/);
   }
   const denied=await fetch('http://127.0.0.1:'+port+'/admin/start',{method:'POST'});assert.equal(denied.status,401);const blocked=await fetch('http://127.0.0.1:'+port+'/admin/start',{method:'POST',headers:{Authorization:'Bearer test-local-admin'}});assert.equal(blocked.status,403);await task;
+  assert.equal(JSON.parse(readFileSync(join(dir,'runner-status.json'),'utf8')).status,'CHECKPOINTED');assert.equal(existsSync(join(dir,'host.lock')),false);
  }const s=storage(join(dir,'full.sqlite'));assert.equal(s.db.prepare('SELECT count(*) n FROM ledger').get()!.n,0);s.db.close();}finally{rmSync(dir,{recursive:true,force:true});}
 });
 

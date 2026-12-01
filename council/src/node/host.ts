@@ -1,6 +1,6 @@
 import {createServer} from 'node:http';
-import {timingSafeEqual,createHash} from 'node:crypto';
-import {existsSync,readFileSync,mkdirSync,writeFileSync,rmSync} from 'node:fs';
+import {timingSafeEqual,createHash,randomUUID} from 'node:crypto';
+import {existsSync,readFileSync,mkdirSync,writeFileSync,rmSync,renameSync,openSync,closeSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {parseEnv} from 'node:util';
 import {fileURLToPath} from 'node:url';
@@ -13,12 +13,21 @@ import type {Env} from '../domain';
 const root=resolve(fileURLToPath(new URL('../../..',import.meta.url)));
 if(existsSync(join(root,'.env'))){const local=parseEnv(readFileSync(join(root,'.env'),'utf8'));for(const [k,v] of Object.entries(local))if(process.env[k]===undefined)process.env[k]=v;}
 const sleep=(n:number)=>new Promise(r=>setTimeout(r,n));
-export async function host(options:{dataDir:string;stateDir?:string;port?:number;seconds?:number;publish?:boolean}){
+type HostOptions={dataDir:string;stateDir?:string;port?:number;seconds?:number;publish?:boolean};
+export async function host(options:HostOptions){
+ const dir=resolve(options.dataDir);mkdirSync(dir,{recursive:true});const lock=join(dir,'host.lock'),fd=openSync(lock,'wx');
+ const runner_id=process.env.COUNCIL_RUNNER_ID||randomUUID(),path=join(dir,'runner-status.json');
+ const receipt=(status:string)=>{writeFileSync(path+'.tmp',JSON.stringify({runner_id,status,at:new Date().toISOString(),published:!!options.publish}));renameSync(path+'.tmp',path);};
+ try{receipt('INITIALIZING');return await runHost(options,receipt);}catch(error){receipt('FAILED');throw error;}
+ finally{closeSync(fd);rmSync(lock,{force:true});}
+}
+async function runHost(options:HostOptions,receipt:(status:string)=>void){
  const dir=resolve(options.dataDir);mkdirSync(dir,{recursive:true});
  // O_EXCL protects against two local processes. Hosted runs are also serialized by workflow concurrency.
- const lock=join(dir,'host.lock');const {openSync,closeSync}=await import('node:fs');const fd=openSync(lock,'wx');
+
  const dbs:Record<string,ReturnType<typeof storage>&{path:string;readonly?:boolean}>={},runtimes:Record<string,ReformRuntime>={};let closing=false,publicationError:unknown=null,lastPublish=0,chain=Promise.resolve(),adminBusy=false;
  const configured:Partial<Env>={STORAGE_BACKEND:'github-sqlite',REFORM_ACTIVE_MODE:'true',REFORM_IMPROVEMENTS:'true',REFORM_FULL_ID:'survival-004-active',REFORM_SHADOW_ID:'survival-004-shadow',REFORM_PILOT_ID:'survival-005-actions-pilot',EXPERIMENT_ID:'survival-004-active',AZURE_DEPLOYMENT:process.env.COUNCIL_AZURE_DEPLOYMENT||process.env.AZURE_OPENAI_DEPLOYMENT_PHASE3||'gpt-6.1-sol-3',AZURE_ENDPOINT:process.env.AZURE_OPENAI_ENDPOINT,AZURE_KEY:process.env.COUNCIL_NO_LLM==='true'?undefined:process.env.AZURE_OPENAI_API_KEY,PUBLIC_ORIGIN:'https://project-survival.pages.dev',NTFY_DELIVERY:'github-relay',NTFY_TOPIC:process.env.COUNCIL_NTFY_TOPIC,CF_VERSION_METADATA:{id:process.env.COUNCIL_CODE_VERSION?'github-sqlite:'+process.env.COUNCIL_CODE_VERSION+':'+(process.env.COUNCIL_AZURE_DEPLOYMENT||process.env.AZURE_OPENAI_DEPLOYMENT_PHASE3||'gpt-6.1-sol-3'):process.env.GITHUB_SHA||'github-node-local'}};
+ try{
  for(const stage of stages){const path=join(dir,stage+'.sqlite');if(!existsSync(path)&&newScopes.includes(stage as any)&&process.env.COUNCIL_ALLOW_NEW_SCOPES!=='true')throw Error('NEW_SCOPE_REQUIRES_EXPLICIT_INITIALIZATION');const s=storage(path);dbs[stage]={...s,path};let alarm:number|null=null;
   const ctx={storage:{sql:s.sql,transactionSync:s.atomic,getAlarm:async()=>alarm,setAlarm:async(n:number)=>{alarm=n;},deleteAlarm:async()=>{alarm=null;}},waitUntil:(p:Promise<unknown>)=>p.catch(e=>console.error(String(e)))} as unknown as DurableObjectState;
   const local={...configured} as Env;if(newScopes.includes(stage as any)){local.REFORM_FULL_ID=ids[stage];local.PUBLIC_PHASE='5';local.PUBLIC_STAGE=stage;}
@@ -65,9 +74,10 @@ export async function host(options:{dataDir:string;stateDir?:string;port?:number
   else r=await runtimes[stage].fetch(request);
   res.writeHead(r.status,{'content-type':'application/json','cache-control':'no-store'});res.end(await r.text());
  }catch(e){res.writeHead(500,{'content-type':'application/json'}).end(JSON.stringify({error:String(e)}));}});
- await new Promise<void>(r=>server.listen(options.port||8790,'127.0.0.1',r));console.log(JSON.stringify({host:'github-sqlite',port:options.port||8790,started_competition:false}));
+ await new Promise<void>((r,reject)=>{server.once('error',reject);server.listen(options.port||8790,'127.0.0.1',()=>{server.removeListener('error',reject);r();});});console.log(JSON.stringify({host:'github-sqlite',port:options.port||8790,started_competition:false}));receipt('RUNNING');
  const until=Date.now()+(options.seconds??240)*1000;
- try{await checkpoint(true);while(!closing&&Date.now()<until){if(adminBusy){await sleep(200);continue;}let work=false;for(const stage of stages){if(closing||Date.now()>=until)break;const rt=runtimes[stage];if(dbs[stage].readonly)continue;rt.engine.tick();const next=rt.repo.nextJobAt();if(rt.engine.run().status!=='FINISHED'&&!rt.engine.run().stopped_at&&next&&Date.parse(next)<=Date.now()){work=true;await rt.alarm();await checkpoint();}}await smokeStep(runtimes.smoke);await finalReport(runtimes.active);if(!work)await sleep(1000);}if(publicationError)throw publicationError;writeFileSync(join(dir,'validation.json'),JSON.stringify({at:new Date().toISOString(),readiness:runtimes[process.env.COUNCIL_PREFLIGHT_SCOPE||'pilot'].engine.readiness(),launch:{active:runtimes.active.engine.run(),smoke:runtimes.smoke.repo.get('smoke:report')},no_start:runtimes.active.engine.run().started_at===null,azure_disabled:process.env.COUNCIL_NO_LLM==='true'}));await checkpoint(true);}
- finally{closing=true;await new Promise<void>(r=>server.close(()=>r()));for(const s of Object.values(dbs))s.db.close();closeSync(fd);rmSync(lock,{force:true});}
+ try{await checkpoint(true);while(!closing&&Date.now()<until){if(adminBusy){await sleep(200);continue;}let work=false;for(const stage of stages){if(closing||Date.now()>=until)break;const rt=runtimes[stage];if(dbs[stage].readonly)continue;rt.engine.tick();const next=rt.repo.nextJobAt();if(rt.engine.run().status!=='FINISHED'&&!rt.engine.run().stopped_at&&next&&Date.parse(next)<=Date.now()){work=true;await rt.alarm();await checkpoint();}}await smokeStep(runtimes.smoke);await finalReport(runtimes.active);if(!work)await sleep(1000);}if(publicationError)throw publicationError;receipt('DRAINING');writeFileSync(join(dir,'validation.json'),JSON.stringify({at:new Date().toISOString(),readiness:runtimes[process.env.COUNCIL_PREFLIGHT_SCOPE||'pilot'].engine.readiness(),launch:{active:runtimes.active.engine.run(),smoke:runtimes.smoke.repo.get('smoke:report')},no_start:runtimes.active.engine.run().started_at===null,azure_disabled:process.env.COUNCIL_NO_LLM==='true'}));await checkpoint(true);receipt('CHECKPOINTED');}
+ finally{closing=true;await new Promise<void>(r=>server.close(()=>r()));}
+ }finally{for(const s of Object.values(dbs))s.db.close();}
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url))host({dataDir:process.env.COUNCIL_DATA_DIR||join(root,'data/actions'),stateDir:process.env.COUNCIL_STATE_DIR,seconds:Number(process.env.COUNCIL_RUN_SECONDS||240),publish:process.env.COUNCIL_PUBLISH==='true'}).catch(e=>{console.error(String(e));process.exitCode=1;});

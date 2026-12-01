@@ -1,5 +1,11 @@
 # Phase 6 — fiabilité : preuves et validations manquantes
 
+## Mise à jour du développement — 1 décembre 2026
+
+Correctifs Python/Node : reprise bornée uniquement des GET, 401 non rejoué, reçu CHECKPOINTED lié au runner et exigé pour succès, drain avant terminaison, fermeture des bases même en échec précoce. Socket réellement interrompue et processus réels testés. Campagne supplémentaire : 500 SIGKILL Node autour des écritures d'achat/règlement, relus indépendamment en Python sans incohérence. Sauvegarde/restauration chiffrée, intégrité, doublons et effet des notifications vérifiés. Cela ne remplace pas un test représentatif 48–72 h. Le script d'endurance créé mesure uniquement une recherche publique non financée ; il ne certifie pas la charge financière/LLM et n'a pas exécuté ces 48 heures.
+
+Les sections suivantes conservent le constat et le protocole de l’audit initial.
+
 ## Mesures connues
 
 Phase 5 : 2 601 workflows dans la fenêtre officielle, 1 232 succès, 1 352 échecs, 17 annulations (`output/phase5-report/github-runs.json`). Quatre journaux inspectés montrent ReadError local. Ce n'est pas une preuve que les 1 352 causes sont identiques. Les 24 511 tâches DONE sur 24 533 ne doivent pas devenir une disponibilité de 99,91 % : la couverture des créneaux de recherche est 893/972 = 91,87 %.

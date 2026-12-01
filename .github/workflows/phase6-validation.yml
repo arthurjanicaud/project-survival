@@ -1,0 +1,48 @@
+name: Phase 6 reconstruction checks (no START)
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/phase6-audit]
+permissions:
+  contents: read
+concurrency:
+  group: phase6-development-checks-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: council/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -e '.[test]'
+      - run: npm ci
+        working-directory: council
+      - run: npm run check
+        working-directory: council
+      - run: npm test
+        working-directory: council
+      - run: python -m pytest -q
+      - name: Real financial process faults (isolated fixtures)
+        run: python -m operations.phase6_faults --cases 28
+      - run: npm ci && npm run build
+        working-directory: frontend
+      - name: Probe public providers from GitHub without Azure or a funded experiment
+        run: |
+          python -c "from operations.phase6_audit import probe_sources; from pathlib import Path; import json; p=Path('output/phase6-ci'); p.mkdir(parents=True,exist_ok=True); result=probe_sources(); (p/'providers.json').write_text(json.dumps(result,indent=2)); print(json.dumps(result))"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phase6-development-evidence-${{ github.run_id }}
+          path: |
+            output/phase6-ci/
+            output/phase6-faults/*/report.json
+          retention-days: 7
+          if-no-files-found: warn
