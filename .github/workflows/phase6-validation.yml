@@ -37,6 +37,12 @@ jobs:
       - name: Probe public providers from GitHub without Azure or a funded experiment
         run: |
           python -c "from operations.phase6_audit import probe_sources; from pathlib import Path; import json; p=Path('output/phase6-ci'); p.mkdir(parents=True,exist_ok=True); result=probe_sources(); (p/'providers.json').write_text(json.dumps(result,indent=2)); print(json.dumps(result))"
+      - name: Initialize isolated unfunded research database
+        working-directory: council
+        run: node --import tsx src/phase6/cli.ts --command initialize --db ../data/phase6/research.sqlite --output ../output/phase6-ci/state.json
+      - name: Collect five domains and persist six comparisons without Azure or START
+        working-directory: council
+        run: node --import tsx src/phase6/cli.ts --command collect --db ../data/phase6/research.sqlite --output ../output/phase6-ci/state.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
