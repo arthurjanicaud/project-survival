@@ -19,6 +19,8 @@ import {closeCalendar,startCertified} from '../src/phase6/launch';
 import {researchSelection,settlementSelection} from '../src/phase6/collector';
 import {market} from './helpers';
 import {providerTransport} from '../src/phase6/providers';
+import {decodeRemote} from '../src/phase6/remote-state';
+import {seal,sha,snapshot} from '../src/node/persistence';
 const at='2026-12-01T10:00:00.000Z';
 const proposal={market:'m',side:'YES' as const,amount:'10',limit:'0.5',version:1,model_probability:.65};
 const opinion=(actor:string,vote:'FOR'|'AGAINST'|'ABSTAIN'='FOR')=>({actor,proposal_hash:digest(proposal),vote,reason:'Argument vérifiable et indépendant à partir du dossier.',fact_ids:[],material_objection:null,abstention_reason:vote==='ABSTAIN'?'Une donnée essentielle reste indisponible pour conclure.':null,reconsider_if:vote==='ABSTAIN'?'Après vérification de la donnée manquante.':null});
@@ -65,4 +67,7 @@ test('A provider denial opens a bounded circuit rather than making dozens of for
 });
 test('Held money is settled ahead of a large unbet backlog and already labelled markets leave the queue',()=>{
  const rows=Array.from({length:600},(_,i)=>({...market(),id:String(i),event_end_at:'2026-01-01T10:00:00.000Z'}));const selected=settlementSelection(rows,new Set(['599']),new Set(['0','1','2']));assert.equal(selected[0].id,'599');assert.equal(selected.length,20);assert.ok(selected.every(m=>!['0','1','2'].includes(m.id)));
+});
+test('Remote checkpoint verifies scope, encrypted bytes and plaintext before restoration',()=>{
+ const f=local();try{const key=Buffer.alloc(32,5),plain=snapshot(f.repo.db,f.path),encrypted=seal(plain,'phase6:services',key),manifest={version:1,experiment:'services',scope:'phase6:services',at:new Date().toISOString(),asset_id:1,sha256:sha(encrypted),plain_sha256:sha(plain),bytes:encrypted.length};assert.deepEqual(decodeRemote(manifest,encrypted,'services',key),plain);assert.throws(()=>decodeRemote(manifest,encrypted,'other',key),/MISMATCH/);assert.throws(()=>decodeRemote({...manifest,plain_sha256:'0'.repeat(64)},encrypted,'services',key),/MISMATCH/);const tampered=Buffer.from(encrypted);tampered[40]^=1;assert.throws(()=>decodeRemote(manifest,tampered,'services',key),/MISMATCH/);}finally{f.close();}
 });

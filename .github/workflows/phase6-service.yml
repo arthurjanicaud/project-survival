@@ -1,0 +1,47 @@
+name: Phase 6 durable research (no official START)
+on:
+  workflow_dispatch:
+    inputs:
+      bootstrap:
+        description: Explicitly create an empty RESEARCH database if no checkpoint exists
+        type: boolean
+        default: false
+  push:
+    branches: [codex/phase6-audit]
+    paths: [.github/workflows/phase6-service.yml]
+permissions:
+  contents: write
+concurrency:
+  group: phase6-durable-state-writer
+  cancel-in-progress: false
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      COUNCIL_STATE_KEY: ${{ secrets.COUNCIL_STATE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install httpx python-dotenv
+      - run: npm ci
+        working-directory: council
+      - name: Restore authenticated phase 6 state, never an old-phase database
+        working-directory: council
+        run: node --import tsx src/phase6/remote-cli.ts --command restore --db ../data/phase6/remote.sqlite --checkout ../data/phase6-checkout ${{ (inputs.bootstrap || github.event_name == 'push' && github.run_number == 1) && '--bootstrap' || '' }}
+      - name: Collect and persist research without Azure or funding
+        working-directory: council
+        run: node --import tsx src/phase6/cli.ts --command collect --db ../data/phase6/remote.sqlite
+      - name: Publish durable checkpoint and public dashboard state
+        if: always()
+        working-directory: council
+        run: node --import tsx src/phase6/remote-cli.ts --command publish --db ../data/phase6/remote.sqlite --checkout ../data/phase6-checkout
+      - name: Verify actual uploaded backup by restoring and reconciling it
+        working-directory: council
+        run: node --import tsx src/phase6/remote-cli.ts --command restore --db ../data/phase6/restored.sqlite --checkout ../data/phase6-checkout

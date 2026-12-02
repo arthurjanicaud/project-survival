@@ -1,7 +1,7 @@
 name: Checks
 on:
   push:
-    branches-ignore: [survival-state]
+    branches-ignore: [survival-state, phase6-state]
   pull_request:
 permissions:
   contents: read

@@ -1,0 +1,35 @@
+import {readFileSync,writeFileSync,mkdirSync,existsSync} from 'node:fs';
+import {join,dirname} from 'node:path';
+import {randomUUID} from 'node:crypto';
+import {z} from 'zod';
+import {github,git,seal,open,sha,snapshot} from '../node/persistence';
+import {Phase6Repository} from './repository';
+import {enrichSnapshot,reconcile} from './reporting';
+const Hash=z.string().regex(/^[a-f0-9]{64}$/);
+export const RemoteManifest=z.object({version:z.literal(1),experiment:z.string(),scope:z.string(),at:z.iso.datetime(),asset_id:z.number().int().positive(),sha256:Hash,plain_sha256:Hash,bytes:z.number().int().positive().max(50*1024*1024)}).strict();
+export type Manifest=z.infer<typeof RemoteManifest>;
+/** Restore bytes are authenticated before any SQLite file is created. */
+export function decodeRemote(manifest:unknown,encrypted:Buffer,experiment:string,key:Buffer){
+ const m=RemoteManifest.parse(manifest);if(m.experiment!==experiment||m.scope!=='phase6:'+experiment||m.bytes!==encrypted.length||sha(encrypted)!==m.sha256)throw Error('REMOTE_CHECKPOINT_MISMATCH');
+ const plain=open(encrypted,m.scope,key);if(sha(plain)!==m.plain_sha256||plain.subarray(0,16).toString()!=='SQLite format 3\0')throw Error('REMOTE_SQLITE_MISMATCH');return plain;
+}
+export async function restoreRemote(checkout:string,path:string,experiment:string,key:Buffer,transport:typeof fetch=fetch){
+ if(existsSync(path)||existsSync(path+'-wal'))throw Error('RESTORE_REQUIRES_NEW_CLOSED_DATABASE');
+ const m=RemoteManifest.parse(JSON.parse(readFileSync(join(checkout,'phase6-manifest.json'),'utf8')));
+ const token=process.env.GH_TOKEN;if(!token)throw Error('GH_TOKEN_REQUIRED');
+ const response=await transport('https://api.github.com/repos/'+process.env.GITHUB_REPOSITORY+'/releases/assets/'+m.asset_id,{headers:{Authorization:'Bearer '+token,Accept:'application/octet-stream'},signal:AbortSignal.timeout(60000)});if(!response.ok)throw Error('REMOTE_DOWNLOAD_HTTP_'+response.status);
+ const plain=decodeRemote(m,Buffer.from(await response.arrayBuffer()),experiment,key);mkdirSync(dirname(path),{recursive:true});writeFileSync(path,plain,{flag:'wx'});
+ const probe=new Phase6Repository(path);try{if(probe.one('PRAGMA integrity_check').integrity_check!=='ok'||!reconcile(probe,experiment).ok)throw Error('RESTORED_ACCOUNTING_FAILED');}finally{probe.close();}return m;
+}
+/** The Git commit is the publication point; upload failure cannot advance a manifest. */
+export async function publishRemote(repo:Phase6Repository,experiment:string,path:string,checkout:string,key:Buffer){
+ if(!reconcile(repo,experiment).ok)throw Error('RECONCILIATION_FAILED');if(repo.experiment(experiment).mode==='FIXTURE')throw Error('FIXTURE_PUBLICATION_FORBIDDEN');
+ const plain=snapshot(repo.db,path),encrypted=seal(plain,'phase6:'+experiment,key);if(encrypted.length>50*1024*1024)throw Error('REMOTE_CHECKPOINT_SIZE_BUDGET');
+ // Test the actual encrypted payload before upload, not a separately generated sample.
+ const base={version:1 as const,experiment,scope:'phase6:'+experiment,at:new Date().toISOString(),sha256:sha(encrypted),plain_sha256:sha(plain),bytes:encrypted.length};decodeRemote({...base,asset_id:1},encrypted,experiment,key);
+ const releases=await github('/releases?per_page=100');let release=releases.find((r:any)=>r.tag_name==='phase6-state');
+ if(!release)release=await github('/releases','POST',{tag_name:'phase6-state',name:'Phase 6 encrypted research state',body:'Authenticated encrypted state, isolated from phases 1–5. No official START.',prerelease:true});
+ const asset=await github(release.upload_url.replace('{?name,label}','')+'?name=phase6-'+randomUUID()+'.enc','POST',undefined,encrypted),manifest=RemoteManifest.parse({...base,asset_id:asset.id});
+ const destination=join(checkout,'data/phase6/state.json');mkdirSync(dirname(destination),{recursive:true});writeFileSync(destination,JSON.stringify(enrichSnapshot(repo,experiment)));writeFileSync(join(checkout,'phase6-manifest.json'),JSON.stringify(manifest));
+ git(checkout,['add','data/phase6/state.json','phase6-manifest.json']);git(checkout,['commit','-m','Phase 6 durable research checkpoint [skip ci]']);git(checkout,['push','origin','HEAD:refs/heads/phase6-state']);return manifest;
+}
