@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {Phase6Repository} from '../src/phase6/repository';
 import {Phase6Runtime,checkpoint,restoreCheckpoint,publishLocal} from '../src/phase6/runtime';
 import {reconcile} from '../src/phase6/reporting';
-import {tallyReview,Review,reviewDossier,arbitrateDossier} from '../src/phase6/council';
+import {tallyReview,Review,reviewDossier,arbitrateDossier,reviewWithAmendment} from '../src/phase6/council';
 import {Phase6Azure} from '../src/phase6/azure';
 import {changeMethod,registerProtocol} from '../src/phase6/registry';
 import {frame} from '../src/phase6/data';
@@ -16,14 +16,14 @@ import {book} from './helpers';
 import {digest} from '../src/phase6/schema';
 import {recordLabel} from '../src/phase6/reporting';
 import {closeCalendar,startCertified} from '../src/phase6/launch';
-import {researchSelection,settlementSelection} from '../src/phase6/collector';
+import {researchSelection,settlementSelection,incrementalHistory} from '../src/phase6/collector';
 import {market} from './helpers';
-import {providerTransport} from '../src/phase6/providers';
+import {providerTransport,PublicDataStore} from '../src/phase6/providers';
 import {decodeRemote} from '../src/phase6/remote-state';
 import {seal,sha,snapshot} from '../src/node/persistence';
 const at='2026-12-01T10:00:00.000Z';
 const proposal={market:'m',side:'YES' as const,amount:'10',limit:'0.5',version:1,model_probability:.65};
-const opinion=(actor:string,vote:'FOR'|'AGAINST'|'ABSTAIN'='FOR')=>({actor,proposal_hash:digest(proposal),vote,reason:'Argument vérifiable et indépendant à partir du dossier.',fact_ids:[],material_objection:null,abstention_reason:vote==='ABSTAIN'?'Une donnée essentielle reste indisponible pour conclure.':null,reconsider_if:vote==='ABSTAIN'?'Après vérification de la donnée manquante.':null});
+const opinion=(actor:string,vote:'FOR'|'AGAINST'|'ABSTAIN'='FOR')=>({actor,amendment:null,proposal_hash:digest(proposal),vote,reason:'Argument vérifiable et indépendant à partir du dossier.',fact_ids:[],material_objection:null,abstention_reason:vote==='ABSTAIN'?'Une donnée essentielle reste indisponible pour conclure.':null,reconsider_if:vote==='ABSTAIN'?'Après vérification de la donnée manquante.':null});
 function local(){const dir=mkdtempSync(join(tmpdir(),'survival-p6-services-')),path=join(dir,'state.sqlite'),repo=new Phase6Repository(path);repo.initialize('services','FIXTURE');repo.seedFixture('services','1.1',at);return {dir,path,repo,close:()=>{repo.close();rmSync(dir,{recursive:true,force:true});}};}
 test('A disk reopen and authenticated encrypted restore retain all six exact balances',()=>{
  const f=local();try{const key=Buffer.alloc(32,13),backup=join(f.dir,'backup.enc');checkpoint(f.repo,'services',f.path,backup,key);const restored=join(f.dir,'restored.sqlite');restoreCheckpoint(backup,restored,'services',key);let copy=new Phase6Repository(restored);assert.equal(reconcile(copy,'services').ok,true);assert.ok(copy.snapshot('services').portfolios.every(p=>p.cash_eur==='1000'));copy.close();copy=new Phase6Repository(restored);assert.equal(copy.rows('SELECT * FROM p6_ledger').length,6);copy.close();assert.throws(()=>restoreCheckpoint(backup,join(f.dir,'bad.sqlite'),'services',Buffer.alloc(32,14)));const b=readFileSync(backup);b[b.length-1]^=1;writeFileSync(backup,b);assert.throws(()=>restoreCheckpoint(backup,join(f.dir,'tampered.sqlite'),'services',key),/HASH/);}finally{f.close();}
@@ -73,4 +73,23 @@ test('Remote checkpoint verifies scope, encrypted bytes and plaintext before res
 });
 test('Chair arbitration is separately requested, can cancel its earlier FOR, and survives replay',async()=>{
  const f=local();try{const packet=frame(at,{id:'m'},[],'event',[]);f.repo.putFrame(packet);const review=await reviewDossier(f.repo,packet.id,proposal,{},async(actor)=>{if(actor==='RISK')throw Error('UNAVAILABLE');const {actor:_,...o}=opinion(actor,actor==='SPECIALIST'||actor==='CHAIR'?'FOR':'AGAINST');return o;});assert.equal(review.tally.decision,'CHAIR_REVIEW');let calls=0;const ask=async()=>{calls++;return {proposal_hash:digest(proposal),decision:'CANCEL' as const,reason:'Après recul, le dossier doit être annulé malgré mon premier vote favorable.',fact_ids:[]};};const result=await arbitrateDossier(f.repo,review.id,ask);assert.equal(result.tally.decision,'CANCEL');assert.equal(result.probability_unchanged,.65);await arbitrateDossier(f.repo,review.id,ask);assert.equal(calls,1);}finally{f.close();}
+});
+
+test('A changed side, stake or limit requires five new hash-bound votes and preserves the probability',async()=>{
+ const f=local();try{const packet=frame(at,{id:'m'},[],'event',[]);f.repo.putFrame(packet);
+  for(const amendment of [{side:'NO' as const,amount:null,limit:null},{side:null,amount:'20',limit:null},{side:null,amount:null,limit:'0.45'}]){
+   let calls=0;const ask=async(actor:string,c:any)=>{calls++;const {actor:_,...o}=opinion(actor);return {...o,proposal_hash:c.proposal_hash,amendment:actor==='CHAIR'&&c.proposal.version===1?amendment:null};};
+   const result=await reviewWithAmendment(f.repo,packet.id,proposal,{case:amendment},ask);assert.equal(calls,10);assert.equal(result.proposal.version,2);assert.equal(result.proposal.model_probability,.65);assert.ok(result.amended_from);assert.equal(result.tally.decision,'APPROVE');
+   for(const vote of result.final)assert.equal(vote.proposal_hash,digest(result.proposal));assert.throws(()=>tallyReview([opinion('CHAIR')],result.proposal),/STALE_PROPOSAL/);
+   await reviewWithAmendment(f.repo,packet.id,proposal,{case:amendment},ask);assert.equal(calls,10);
+  }
+ }finally{f.close();}
+});
+
+test('Cold history collection stays bounded, shares its slot budget and progresses after disk reopen',async()=>{
+ const f=local();try{const store=new PublicDataStore(f.repo);let calls=0;const get=async(url:string)=>{calls++;return {events:[{id:url.split('dates=')[1],date:at}]};};
+  const first=await incrementalHistory({get} as any,store,'basketball/nba',new Date(at),3);assert.equal(calls,3);assert.equal(first.events.length,3);
+  await incrementalHistory({get} as any,store,'basketball/nba',new Date(at),3);assert.equal(calls,3);
+  const second=await incrementalHistory({get} as any,new PublicDataStore(f.repo),'basketball/nba',new Date(Date.parse(at)+600000),3);assert.equal(calls,6);assert.equal(second.events.length,6);assert.ok(second.events.every(e=>e._p6_source_url&&e._p6_fetched_at));
+ }finally{f.close();}
 });

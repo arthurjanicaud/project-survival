@@ -72,15 +72,11 @@ async function sportsFrame(markets:Markets,store:PublicDataStore,m:Market,origin
  // daily feeds instead, reusing verified responses; never infer missing games.
  let past:any,historyFetched='',historyReference=historyURL;try{past=await markets.get(historyURL,3600);historyFetched=store.cache<any>('research:'+historyURL)?.fetched_at||store.cache<string>('observed:'+historyURL)||new Date().toISOString();}catch(error){
   if(!String(error).includes('HTTP_400'))throw error;
-  const events=new Map<string,any>(),begin=new Date(Date.now()-60*86400000);
-  for(let day=new Date(begin);day<=new Date();day=new Date(day.getTime()+86400000)){
-   const dayURL='https://site.api.espn.com/apis/site/v2/sports/'+league+'/scoreboard?dates='+day.toISOString().slice(0,10).replace(/-/g,''),data=await markets.get(dayURL,3600);
-   const received=store.cache<any>('research:'+dayURL)?.fetched_at||store.cache<string>('observed:'+dayURL)||new Date().toISOString();if(received>historyFetched)historyFetched=received;for(const event of data.events||[])events.set(String(event.id),{...event,_p6_source_url:dayURL});
-  }past={events:[...events.values()]};historyReference=url;
+  const loaded=await incrementalHistory(markets,store,league);past={events:loaded.events};historyFetched=loaded.fetched_at;historyReference=url;
  }
  const fetched=historyFetched,cutoff=new Date().toISOString(),history:any[]=[];
  for(const e of past.events||[])for(const comp of e.competitions||[]){const h=comp.competitors?.find((p:any)=>p.homeAway==='home'),a=comp.competitors?.find((p:any)=>p.homeAway==='away');if(!comp.status?.type?.completed&&!e.status?.type?.completed||!h?.team?.id||!a?.team?.id||Date.parse(e.date)>Date.parse(fetched)||Number(comp.periods?.count)>4)continue;const hs=Number(h.score),as=Number(a.score);if(!Number.isFinite(hs)||!Number.isFinite(as)||hs===as&&m.category==='basketball')continue;
-  const base={event_id:prefix+e.id,event_at:new Date(e.date).toISOString(),available_at:fetched,domain:m.category,competition:league,source_url:e._p6_source_url||historyURL,a:prefix+h.team.id,b:prefix+a.team.id,outcome_a:hs>as?1:hs<as?0:.5};
+  const base={event_id:prefix+e.id,event_at:new Date(e.date).toISOString(),available_at:e._p6_fetched_at||fetched,domain:m.category,competition:league,source_url:e._p6_source_url||historyURL,a:prefix+h.team.id,b:prefix+a.team.id,outcome_a:hs>as?1:hs<as?0:.5};
   if(m.category==='football'){
    // Extra time / shootout outcomes cannot be silently used as a 90-minute score.
    if(Number(comp.status?.period||e.status?.period||2)>2||!/full time|final|ft/i.test(comp.status?.type?.description||e.status?.type?.description||''))continue;
@@ -92,4 +88,23 @@ async function sportsFrame(markets:Markets,store:PublicDataStore,m:Market,origin
  const entities=[a,b],observation:Observation={id:digest({url,historyURL,fetched,event:event.id,history}),source:'ESPN',url:historyReference,published_at:null,available_at:fetched,fetched_at:fetched,event_at:new Date(event.date).toISOString(),event_id:m.group,entities,version:digest(history),quality:1,coverage:1,status:'VALIDATED',values:{provider_event_id:String(event.id),history_rows:history.length,history_hash:digest(history),identity_method:'Exact official aliases, unique fixture, kickoff within 15 minutes; binary match-winner outcomes only.'},licence_reference:'https://disneytermsofuse.com/ · public non-commercial research; rights for redistribution not certified'};
  const rules=original.find(o=>o.source==='Polymarket');if(!rules)return null;const observations=[{...rules,id:digest({source:rules.id,entities}),entities,quality:1,coverage:1,status:'VALIDATED' as const},observation],target=m.category==='football'?(isDraw?'DRAW':yes===a?'HOME':'AWAY') as 'HOME'|'AWAY'|'DRAW':undefined;
  return {cutoff,market:m,observations,entities,history,parameters:m.category==='football'?{home:a,away:b,competition:league}:{a:yes,b:yes===a?b:a,competition:league},target,contract:{market_id:m.id,event_id:m.group,yes_entity:yes,target:target??null,scope:m.category==='football'?'90_MINUTES':'MATCH',evidence_ids:observations.map(o=>o.id),station:null,timezone:null,local_day:null,unit:null}};
+}
+
+/** Cold histories advance by at most eight requests per league/slot. Every saved
+ * feed keeps its real retrieval time; a new cycle does not download all 60 days. */
+export async function incrementalHistory(markets:Pick<Markets,'get'>,store:PublicDataStore,league:string,now=new Date(),maximum=8){
+ const slot=Math.floor(now.getTime()/600000),batchKey='history-batch:'+league+':'+slot;
+ let used=store.get<number>(batchKey)||0;const events=new Map<string,any>();let fetched_at='';
+ for(let back=0;back<60;back++){
+  const day=new Date(now.getTime()-back*86400000).toISOString().slice(0,10).replace(/-/g,''),url='https://site.api.espn.com/apis/site/v2/sports/'+league+'/scoreboard?dates='+day,cacheKey='history-feed:'+url;
+  let saved=store.get<any>(cacheKey);const ttl=back<3?3600000:7*86400000;
+  if((!saved||now.getTime()-Date.parse(saved.fetched_at)>ttl)&&used<maximum){
+   // Persist the attempt budget before requesting, including failed responses.
+   store.set(batchKey,++used);const data=await markets.get(url,3600);
+   saved={fetched_at:store.cache<any>('research:'+url)?.fetched_at||store.cache<string>('observed:'+url)||new Date().toISOString(),events:data.events||[]};store.set(cacheKey,saved);
+  }
+  if(!saved)continue;if(saved.fetched_at>fetched_at)fetched_at=saved.fetched_at;
+  for(const event of saved.events)events.set(String(event.id),{...event,_p6_source_url:url,_p6_fetched_at:saved.fetched_at});
+ }
+ return {events:[...events.values()],fetched_at:fetched_at||now.toISOString()};
 }

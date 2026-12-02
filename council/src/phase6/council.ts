@@ -1,7 +1,8 @@
 import {z} from 'zod';
 import {digest} from './schema';
 import {Phase6Repository} from './repository';
-export const Review=z.object({proposal_hash:z.string().regex(/^[a-f0-9]{64}$/),vote:z.enum(['FOR','AGAINST','ABSTAIN']),reason:z.string().min(20).max(900),fact_ids:z.array(z.string()).max(8),material_objection:z.string().max(600).nullable(),abstention_reason:z.string().max(500).nullable(),reconsider_if:z.string().max(500).nullable()}).strict();
+export const Amendment=z.object({side:z.enum(['YES','NO']).nullable(),amount:z.string().regex(/^\d+(\.\d+)?$/).nullable(),limit:z.string().regex(/^\d+(\.\d+)?$/).nullable()}).strict();
+export const Review=z.object({proposal_hash:z.string().regex(/^[a-f0-9]{64}$/),vote:z.enum(['FOR','AGAINST','ABSTAIN']),reason:z.string().min(20).max(900),fact_ids:z.array(z.string()).max(8),material_objection:z.string().max(600).nullable(),abstention_reason:z.string().max(500).nullable(),reconsider_if:z.string().max(500).nullable(),amendment:Amendment.nullable()}).strict();
 export const Proposal=z.object({market:z.string(),side:z.enum(['YES','NO']),amount:z.string().regex(/^\d+(\.\d+)?$/),limit:z.string().regex(/^\d+(\.\d+)?$/),version:z.number().int().positive(),model_probability:z.number().min(0).max(1)}).strict();
 export type Opinion=z.infer<typeof Review>&{actor:string};
 export const ROLES=['SPECIALIST','QUANT','RISK','CONTRA','CHAIR'] as const;
@@ -15,6 +16,14 @@ export function tallyReview(opinions:Opinion[],proposal:z.infer<typeof Proposal>
  return {decision:'POSTPONE',yes,no,abstain,missing};
 }
 export type AskReview=(actor:string,context:unknown)=>Promise<z.infer<typeof Review>>;
+export async function reviewWithAmendment(repo:Phase6Repository,frame:string,proposal:z.infer<typeof Proposal>,facts:unknown,ask:AskReview){
+ const first=await reviewDossier(repo,frame,proposal,facts,ask),suggestion=first.final.find((o:Opinion)=>o.actor==='CHAIR')?.amendment;
+ if(!suggestion||first.absent.includes('CHAIR')||first.absent.length>=2)return first;
+ const amended=Proposal.parse({...proposal,...Object.fromEntries(Object.entries(Amendment.parse(suggestion)).filter(([,v])=>v!==null)),version:proposal.version+1});
+ if(amended.side===proposal.side&&amended.amount===proposal.amount&&amended.limit===proposal.limit)return first;
+ const second=await reviewDossier(repo,frame,amended,{original_facts:facts,amended_from:first.id},ask);
+ const value={...second,amended_from:first.id};repo.run('UPDATE p6_reviews SET payload=? WHERE id=?',JSON.stringify(value),second.id);return value;
+}
 export const Arbitration=z.object({proposal_hash:z.string().regex(/^[a-f0-9]{64}$/),decision:z.enum(['APPROVE','REJECT','CANCEL']),reason:z.string().min(40).max(1000),fact_ids:z.array(z.string()).max(8)}).strict();
 export async function arbitrateDossier(repo:Phase6Repository,id:string,ask:(context:unknown)=>Promise<z.infer<typeof Arbitration>>){
  const row=repo.one('SELECT * FROM p6_reviews WHERE id=?',id);if(!row)throw Error('UNKNOWN_REVIEW');const review=JSON.parse(row.payload);
