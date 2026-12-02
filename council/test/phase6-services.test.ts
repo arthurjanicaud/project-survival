@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {Phase6Repository} from '../src/phase6/repository';
 import {Phase6Runtime,checkpoint,restoreCheckpoint,publishLocal} from '../src/phase6/runtime';
 import {reconcile} from '../src/phase6/reporting';
-import {tallyReview,Review,reviewDossier} from '../src/phase6/council';
+import {tallyReview,Review,reviewDossier,arbitrateDossier} from '../src/phase6/council';
 import {Phase6Azure} from '../src/phase6/azure';
 import {changeMethod,registerProtocol} from '../src/phase6/registry';
 import {frame} from '../src/phase6/data';
@@ -70,4 +70,7 @@ test('Held money is settled ahead of a large unbet backlog and already labelled 
 });
 test('Remote checkpoint verifies scope, encrypted bytes and plaintext before restoration',()=>{
  const f=local();try{const key=Buffer.alloc(32,5),plain=snapshot(f.repo.db,f.path),encrypted=seal(plain,'phase6:services',key),manifest={version:1,experiment:'services',scope:'phase6:services',at:new Date().toISOString(),asset_id:1,sha256:sha(encrypted),plain_sha256:sha(plain),bytes:encrypted.length};assert.deepEqual(decodeRemote(manifest,encrypted,'services',key),plain);assert.throws(()=>decodeRemote(manifest,encrypted,'other',key),/MISMATCH/);assert.throws(()=>decodeRemote({...manifest,plain_sha256:'0'.repeat(64)},encrypted,'services',key),/MISMATCH/);const tampered=Buffer.from(encrypted);tampered[40]^=1;assert.throws(()=>decodeRemote(manifest,tampered,'services',key),/MISMATCH/);}finally{f.close();}
+});
+test('Chair arbitration is separately requested, can cancel its earlier FOR, and survives replay',async()=>{
+ const f=local();try{const packet=frame(at,{id:'m'},[],'event',[]);f.repo.putFrame(packet);const review=await reviewDossier(f.repo,packet.id,proposal,{},async(actor)=>{if(actor==='RISK')throw Error('UNAVAILABLE');const {actor:_,...o}=opinion(actor,actor==='SPECIALIST'||actor==='CHAIR'?'FOR':'AGAINST');return o;});assert.equal(review.tally.decision,'CHAIR_REVIEW');let calls=0;const ask=async()=>{calls++;return {proposal_hash:digest(proposal),decision:'CANCEL' as const,reason:'Après recul, le dossier doit être annulé malgré mon premier vote favorable.',fact_ids:[]};};const result=await arbitrateDossier(f.repo,review.id,ask);assert.equal(result.tally.decision,'CANCEL');assert.equal(result.probability_unchanged,.65);await arbitrateDossier(f.repo,review.id,ask);assert.equal(calls,1);}finally{f.close();}
 });

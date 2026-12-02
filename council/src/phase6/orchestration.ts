@@ -9,7 +9,7 @@ import {Portfolios,digest,type Observation} from './schema';
 import {Phase6Repository} from './repository';
 import {matchContract} from './identity';
 import {Phase6Azure,ForecastOpinion} from './azure';
-import {Review,reviewDossier} from './council';
+import {Review,reviewDossier,Arbitration,arbitrateDossier} from './council';
 import {independentContext} from './context';
 import {calibrated} from './launch';
 
@@ -82,7 +82,7 @@ export async function evaluateFrame(repo:Phase6Repository,experiment:string,inpu
   if(!['FIXTURE','LIVE'].includes(e.mode)||e.status!=='RUNNING'){end('RESEARCH_UNFUNDED');continue;}
   if(portfolio==='MAIN'&&(!options.council||!options.azure)){end('COUNCIL_UNAVAILABLE');continue;}
   advance('PROPOSAL_READY');
-  if(options.council&&options.azure){const proposal={market:input.market.id,side:choice.side,amount:D('10').mul(e.fx).toFixed(),limit:choice.price.toFixed(),version:1,model_probability:probability};const reviewed=await reviewDossier(repo,f.id,proposal,{observations:input.observations,forecast:values,exposure:repo.snapshot(experiment).portfolios.find(p=>p.id===portfolio)},(actor,context)=>options.azure!.ask(f.id,actor,context,Review));if(reviewed.tally.decision!=='APPROVE'){end('COUNCIL_'+reviewed.tally.decision);continue;}advance('REVIEWED',reviewed);}
+  if(options.council&&options.azure){const proposal={market:input.market.id,side:choice.side,amount:D('10').mul(e.fx).toFixed(),limit:choice.price.toFixed(),version:1,model_probability:probability};let reviewed=await reviewDossier(repo,f.id,proposal,{observations:input.observations,forecast:values,exposure:repo.snapshot(experiment).portfolios.find(p=>p.id===portfolio)},(actor,context)=>options.azure!.ask(f.id,actor,context,Review));if(reviewed.tally.decision==='CHAIR_REVIEW')reviewed=await arbitrateDossier(repo,reviewed.id,context=>options.azure!.ask(f.id,'CHAIR',context,Arbitration));if(reviewed.tally.decision!=='APPROVE'){end('COUNCIL_'+reviewed.tally.decision);continue;}advance('REVIEWED',reviewed);}
   else advance('REVIEWED',{...values,review:'Deterministic fixture-only path; no fabricated council speeches or votes.'});
   try{
    const preview=execute(choice.book,D('10').mul(e.fx).toFixed(),choice.price.toFixed(),input.cutoff);if(!preview.fills.length){end(preview.reason);continue;}

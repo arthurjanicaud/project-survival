@@ -15,6 +15,14 @@ export function tallyReview(opinions:Opinion[],proposal:z.infer<typeof Proposal>
  return {decision:'POSTPONE',yes,no,abstain,missing};
 }
 export type AskReview=(actor:string,context:unknown)=>Promise<z.infer<typeof Review>>;
+export const Arbitration=z.object({proposal_hash:z.string().regex(/^[a-f0-9]{64}$/),decision:z.enum(['APPROVE','REJECT','CANCEL']),reason:z.string().min(40).max(1000),fact_ids:z.array(z.string()).max(8)}).strict();
+export async function arbitrateDossier(repo:Phase6Repository,id:string,ask:(context:unknown)=>Promise<z.infer<typeof Arbitration>>){
+ const row=repo.one('SELECT * FROM p6_reviews WHERE id=?',id);if(!row)throw Error('UNKNOWN_REVIEW');const review=JSON.parse(row.payload);
+ if(review.arbitration)return review;if(review.tally.decision!=='CHAIR_REVIEW'||review.absent.includes('CHAIR'))throw Error('ARBITRATION_NOT_ALLOWED');
+ const result=Arbitration.parse(await ask({proposal:review.proposal,proposal_hash:row.proposal_hash,opinions:review.final,instructions:'Prends du recul indépendamment de ton vote précédent. Tu peux approuver, refuser ou annuler. Ne change ni la proposition ni la probabilité.'}));
+ if(result.proposal_hash!==row.proposal_hash)throw Error('STALE_PROPOSAL_VOTE');const facts=JSON.parse(repo.one('SELECT payload FROM p6_frames WHERE id=?',row.frame).payload);if(result.fact_ids.some(id=>!facts.observations.some((o:any)=>o.id===id)))throw Error('UNKNOWN_CITATION');
+ const updated={...review,arbitration:result,tally:{...review.tally,decision:result.decision}};repo.run('UPDATE p6_reviews SET payload=? WHERE id=?',JSON.stringify(updated),id);return updated;
+}
 /** All initial calls see exactly the same facts, never earlier opinions. No vote can edit a probability. */
 export async function reviewDossier(repo:Phase6Repository,frame:string,proposal:z.infer<typeof Proposal>,facts:unknown,ask:AskReview,extraFacts:unknown[]=[]) {
  Proposal.parse(proposal);const proposal_hash=digest(proposal),id=digest({frame,proposal_hash,facts_hash:digest(facts),extraFacts}),old=repo.one('SELECT * FROM p6_reviews WHERE id=?',id);if(old?.status==='COMPLETE')return JSON.parse(old.payload);
