@@ -12,8 +12,9 @@ import {markPortfolios} from './valuation';
 import {closeCalendar} from './launch';
 const key=(s:string)=>s.normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
 const leagues:Record<string,string>={nba:'basketball/nba',wnba:'basketball/wnba',epl:'soccer/eng.1',lal:'soccer/esp.1',bund:'soccer/ger.1',bun:'soccer/ger.1',lig1:'soccer/fra.1',ita:'soccer/ita.1',mls:'soccer/usa.1'};
+export function modelCompatible(m:Market){return ['football','basketball'].includes(m.category)&&!!leagues[m.url.split('/event/')[1]?.split('-')[0]]&&!!m.start_at&&!!m.rules_complete&&/vs\.?|win|gagne|beat|draw/i.test(m.question)&&!/handicap|spread|total|over|under|points|half|quarter|period|player/i.test(m.question)&&(m.category!=='football'||/90\s*(minutes|min)|regulation|full[ -]?time/i.test(m.description)&&!/including extra time|after extra time|to qualify|advance to/i.test(m.question+' '+m.description));}
 export function researchSelection(markets:Market[],lastSeen:(id:string)=>string|null,limit=2){
- const sorted=[...markets].sort((a,b)=>{const aSeen=lastSeen(a.id),bSeen=lastSeen(b.id);return Number(!!aSeen)-Number(!!bSeen)||(aSeen&&bSeen?Date.parse(aSeen)-Date.parse(bSeen):coveragePreference(b)-coveragePreference(a))||Date.parse(a.event_end_at)-Date.parse(b.event_end_at);}),events=new Set<string>(),selected:Market[]=[];
+ const sorted=[...markets].sort((a,b)=>{const aSeen=lastSeen(a.id),bSeen=lastSeen(b.id);return Number(modelCompatible(b))-Number(modelCompatible(a))||Number(!!aSeen)-Number(!!bSeen)||(aSeen&&bSeen?Date.parse(aSeen)-Date.parse(bSeen):coveragePreference(b)-coveragePreference(a))||Date.parse(a.event_end_at)-Date.parse(b.event_end_at);}),events=new Set<string>(),selected:Market[]=[];
  for(const m of sorted){if(events.has(m.group))continue;events.add(m.group);selected.push(m);if(selected.length===limit)break;}return selected;
 }
 export function settlementSelection(markets:Market[],held:Set<string>,known:Set<string>,limit=20){
@@ -56,13 +57,18 @@ export async function collectResearch(repo:Phase6Repository,experiment:string,tr
  const books:Record<string,any>={};for(const row of repo.rows("SELECT payload FROM p6_meta WHERE key LIKE 'provider:market:%'")){const m=JSON.parse(row.payload);for(const b of Object.values(m.books||{}))books[(b as any).asset_id]=b;}markPortfolios(repo,experiment,books);
  closeCalendar(repo,experiment);return {slot,outcomes,complete:failures.length===0,failures};
 }
-async function sportsFrame(markets:Markets,store:PublicDataStore,m:Market,original:Observation[]):Promise<FrameInput|null>{
- if(!['football','basketball'].includes(m.category)||!m.start_at||m.start_at<=new Date().toISOString()||!m.rules_complete||!/vs\.?|win|gagne|beat/i.test(m.question)||/handicap|spread|total|over|under|points|half|quarter|period|player/i.test(m.question))return null;
+export async function sportsFrame(markets:Markets,store:PublicDataStore,m:Market,original:Observation[]):Promise<FrameInput|null>{
+ if(!modelCompatible(m)||!m.start_at||m.start_at<=new Date().toISOString())return null;
  const league=leagues[m.url.split('/event/')[1]?.split('-')[0]];if(!league||!m.outcome_labels)return null;
- const day=m.start_at.slice(0,10).replace(/-/g,''),url='https://site.api.espn.com/apis/site/v2/sports/'+league+'/scoreboard?dates='+day;
- const response=await markets.get(url,300),aliases=(c:any)=>[c.team?.displayName,c.team?.shortDisplayName,c.team?.name].filter(Boolean).map(key);
- const labels=Object.values(m.outcome_labels).map(key),named=labels.every(v=>!['yes','no'].includes(v)),context=' '+key(m.question+' '+(m.event_title||''))+' ',matches=(response.events||[]).flatMap((event:any)=>(event.competitions||[]).filter((c:any)=>c.competitors?.length===2&&Math.abs(Date.parse(c.date||event.date)-Date.parse(m.start_at!))<=15*60000&&(named?labels.every(label=>c.competitors.some((p:any)=>aliases(p).includes(label))):c.competitors.every((p:any)=>aliases(p).some((name:string)=>name.length>=4&&context.includes(' '+name+' '))))).map((c:any)=>({event,c})));
- if(matches.length!==1)return null;const {event,c}=matches[0],home=c.competitors.find((p:any)=>p.homeAway==='home'),away=c.competitors.find((p:any)=>p.homeAway==='away');if(!home?.team?.id||!away?.team?.id)return null;
+ const aliases=(c:any)=>[c.team?.displayName,c.team?.shortDisplayName,c.team?.name].filter(Boolean).map(key),matches=new Map<string,any>();
+ const labels=Object.values(m.outcome_labels).map(key),named=labels.every(v=>!['yes','no'].includes(v)),context=' '+key(m.question+' '+(m.event_title||''))+' ';
+ // The provider groups NBA fixtures by local sporting day, not the UTC date.
+ // Deduplicate overlapping feeds before requiring one exact fixture identity.
+ for(const offset of [0,-1,1]){
+  const day=new Date(Date.parse(m.start_at)+offset*86400000).toISOString().slice(0,10).replace(/-/g,''),url='https://site.api.espn.com/apis/site/v2/sports/'+league+'/scoreboard?dates='+day,response=await markets.get(url,300);
+  for(const event of response.events||[])for(const c of event.competitions||[])if(c.competitors?.length===2&&Math.abs(Date.parse(c.date||event.date)-Date.parse(m.start_at))<=15*60000&&(named?labels.every(label=>c.competitors.some((p:any)=>aliases(p).includes(label))):c.competitors.every((p:any)=>aliases(p).some((name:string)=>name.length>=4&&context.includes(' '+name+' ')))))matches.set(String(event.id)+':'+String(c.id),{event,c,url});
+ }
+ if(matches.size!==1)return null;const {event,c,url}=[...matches.values()][0],home=c.competitors.find((p:any)=>p.homeAway==='home'),away=c.competitors.find((p:any)=>p.homeAway==='away');if(!home?.team?.id||!away?.team?.id)return null;
  const prefix='espn:'+league+':',a=prefix+home.team.id,b=prefix+away.team.id,question=' '+key(m.question)+' ',isDraw=m.category==='football'&&/\bdraw\b/i.test(m.question);
  if(m.category==='football'&&(!/90\s*(minutes|min)|regulation|full[ -]?time/i.test(m.description)||/including extra time|after extra time|to qualify|advance to/i.test(m.question+' '+m.description)))return null;
  const questionNames=(p:any)=>aliases(p).some((name:string)=>name.length>=4&&question.includes(' '+name+' '));
@@ -85,7 +91,7 @@ async function sportsFrame(markets:Markets,store:PublicDataStore,m:Market,origin
  }
  // Preserve first actual retrieval per result version. A cache refresh must not rewrite availability.
  for(let i=0;i<history.length;i++){const {available_at,...facts}=history[i],key='result-version:'+digest(facts),known=store.get<any>(key);if(known)history[i]=known;else store.set(key,history[i]);}
- const entities=[a,b],observation:Observation={id:digest({url,historyURL,fetched,event:event.id,history}),source:'ESPN',url:historyReference,published_at:null,available_at:fetched,fetched_at:fetched,event_at:new Date(event.date).toISOString(),event_id:m.group,entities,version:digest(history),quality:1,coverage:1,status:'VALIDATED',values:{provider_event_id:String(event.id),history_rows:history.length,history_hash:digest(history),identity_method:'Exact official aliases, unique fixture, kickoff within 15 minutes; binary match-winner outcomes only.'},licence_reference:'https://disneytermsofuse.com/ · public non-commercial research; rights for redistribution not certified'};
+ const entities=[a,b],observation:Observation={id:digest({url,historyURL,fetched,event:event.id,history}),source:'ESPN',url:historyReference,published_at:null,available_at:fetched,fetched_at:fetched,event_at:new Date(event.date).toISOString(),event_id:m.group,entities,version:digest(history),quality:1,coverage:1,status:'VALIDATED',values:{fixture_url:url,provider_event_id:String(event.id),history_rows:history.length,history_hash:digest(history),identity_method:'Exact official aliases, unique fixture, kickoff within 15 minutes; binary match-winner outcomes only.'},licence_reference:'https://disneytermsofuse.com/ · public non-commercial research; rights for redistribution not certified'};
  const rules=original.find(o=>o.source==='Polymarket');if(!rules)return null;const observations=[{...rules,id:digest({source:rules.id,entities}),entities,quality:1,coverage:1,status:'VALIDATED' as const},observation],target=m.category==='football'?(isDraw?'DRAW':yes===a?'HOME':'AWAY') as 'HOME'|'AWAY'|'DRAW':undefined;
  return {cutoff,market:m,observations,entities,history,parameters:m.category==='football'?{home:a,away:b,competition:league}:{a:yes,b:yes===a?b:a,competition:league},target,contract:{market_id:m.id,event_id:m.group,yes_entity:yes,target:target??null,scope:m.category==='football'?'90_MINUTES':'MATCH',evidence_ids:observations.map(o=>o.id),station:null,timezone:null,local_day:null,unit:null}};
 }

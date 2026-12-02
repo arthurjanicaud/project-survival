@@ -14,19 +14,25 @@ export const ValidationEvidence=z.object({
 }).strict();
 const edges:Record<string,string[]>={RESEARCH:['SHADOW','QUARANTINED','DISABLED'],SHADOW:['VALIDATING','QUARANTINED','DISABLED'],VALIDATING:['APPROVED','SHADOW','QUARANTINED','DISABLED'],APPROVED:['DEGRADED','QUARANTINED','DISABLED'],DEGRADED:['QUARANTINED','DISABLED'],QUARANTINED:['DISABLED'],DISABLED:[]};
 /** Approval protocol is preregistered once, before its test interval; never selected on results. */
-export function registerProtocol(repo:Phase6Repository,id:string,value:{registered_at:string;test_start:string;minimum_events:number;minimum_net_return:number;owner_authorized:boolean}){
+export function registerProtocol(repo:Phase6Repository,id:string,value:{registered_at:string;test_start:string;minimum_events:number;minimum_net_return:number;owner_authorized:boolean;train_end?:string;validation_end?:string;test_end?:string;minimum_trades?:number}){
  if(!value.owner_authorized||!Number.isInteger(value.minimum_events)||value.minimum_events<30||Date.parse(value.registered_at)>=Date.parse(value.test_start)||!Number.isFinite(Date.parse(value.test_start)))throw Error('INVALID_PREREGISTRATION');
- const key='approval-protocol:'+id,old=repo.one('SELECT payload FROM p6_meta WHERE key=?',key),payload=JSON.stringify(value);if(old&&digest(JSON.parse(old.payload))!==digest(value))throw Error('IMMUTABLE_APPROVAL_PROTOCOL');repo.run('INSERT OR IGNORE INTO p6_meta VALUES(?,?)',key,payload);
+ const key='approval-protocol:'+id,old=repo.one('SELECT payload FROM p6_meta WHERE key=?',key),payload=JSON.stringify(value);if(old){if(digest(JSON.parse(old.payload))!==digest(value))throw Error('IMMUTABLE_APPROVAL_PROTOCOL');return;}
+ if(repo.one("SELECT id FROM p6_experiments WHERE mode!='FIXTURE'")){
+  if(Math.abs(Date.now()-Date.parse(value.registered_at))>60000)throw Error('PREREGISTRATION_CANNOT_BE_BACKDATED');
+  if(!(Date.parse(value.train_end||'')<Date.parse(value.validation_end||'')&&Date.parse(value.validation_end!)<=Date.parse(value.test_start)&&Date.parse(value.test_start)<Date.parse(value.test_end||''))||!Number.isInteger(value.minimum_trades)||value.minimum_trades!<10)throw Error('FULL_RESERVED_PROTOCOL_REQUIRED');
+ }
+ repo.run('INSERT INTO p6_meta VALUES(?,?)',key,payload);
 }
 export function changeMethod(repo:Phase6Repository,id:string,state:z.infer<typeof MethodState>,evidence:unknown,at=new Date().toISOString()){
  MethodState.parse(state);return repo.atomic(()=>{const m=repo.method(id);if(!edges[m.status]?.includes(state))throw Error('REGISTRY_TRANSITION_DENIED');
  if(state==='APPROVED'){
   const certificate=ValidationEvidence.parse(evidence),protocol=repo.one('SELECT payload FROM p6_meta WHERE key=?','approval-protocol:'+id);if(!protocol)throw Error('NO_PREREGISTERED_APPROVAL');const p=JSON.parse(protocol.payload);
+  if(!['train_end','validation_end','test_end'].every(k=>p[k]===certificate[k as keyof typeof certificate]))throw Error('UNRESERVED_VALIDATION_WINDOW');
   if(!(Date.parse(certificate.train_end)<Date.parse(certificate.validation_end)&&Date.parse(certificate.validation_end)<=Date.parse(p.test_start)&&Date.parse(p.test_start)<Date.parse(certificate.test_end)&&Date.parse(certificate.test_end)<=Date.parse(at)))throw Error('INVALID_VALIDATION_WINDOW');
   if(certificate.independent_events<p.minimum_events||certificate.improvement_lower95<=0||certificate.improvement_upper95<certificate.improvement_lower95||certificate.model_brier>=certificate.market_brier||certificate.model_log_loss>certificate.market_log_loss||certificate.missing_books!==0||certificate.net_return<p.minimum_net_return)throw Error('INSUFFICIENT_VALIDATION_EVIDENCE');
   // The actual reports/data must be imported and verified, not merely asserted in a certificate.
-  const verified=repo.one('SELECT payload FROM p6_meta WHERE key=?','verified-report:'+certificate.report_hash);if(!verified||JSON.parse(verified.payload).dataset_hash!==certificate.dataset_hash)throw Error('UNVERIFIED_REPORT');
-  const payload={...m.payload,validation_certificate:certificate};repo.run('UPDATE p6_methods SET status=?,payload=?,hash=? WHERE id=?',state,JSON.stringify(payload),digest(payload),id);
+  const verified=repo.one('SELECT payload FROM p6_meta WHERE key=?','verified-report:'+certificate.report_hash),report=verified&&JSON.parse(verified.payload);if(!report||report.dataset_hash!==certificate.dataset_hash||report.method!==id||report.certificate_hash!==digest(certificate)||report.kind!=='PREDICTIVE')throw Error('UNVERIFIED_REPORT');
+  const payload={...m.payload,calibrator:report.calibrator,validation_certificate:certificate};repo.run('UPDATE p6_methods SET status=?,payload=?,hash=? WHERE id=?',state,JSON.stringify(payload),digest(payload),id);
  }else repo.run('UPDATE p6_methods SET status=? WHERE id=?',state,id);
  repo.run('INSERT INTO p6_registry_history(method,at,status,evidence) VALUES(?,?,?,?)',id,at,state,JSON.stringify(evidence));
  });

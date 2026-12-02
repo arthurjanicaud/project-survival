@@ -38,15 +38,16 @@ export async function reviewDossier(repo:Phase6Repository,frame:string,proposal:
  const allowed=new Set((repo.one('SELECT payload FROM p6_frames WHERE id=?',frame)?JSON.parse(repo.one('SELECT payload FROM p6_frames WHERE id=?',frame).payload).observations:[]).map((o:any)=>o.id));
  const context={protocol:'phase6',proposal,proposal_hash,facts,source_ids:[...allowed],instructions:'Analyse indépendante : aucune autre opinion n’est fournie. Cite uniquement les faits disponibles. La probabilité du modèle est immuable. Recopie le proposal_hash exact dans ton vote.'};
  const call=async(actor:string,c:unknown)=>{const parsed=Review.parse(await ask(actor,c));if(parsed.fact_ids.some(x=>!allowed.has(x)))throw Error('UNKNOWN_CITATION');return {...parsed,actor};};
+ const concise=(opinions:Opinion[])=>opinions.map(({actor,vote,reason,fact_ids,material_objection,abstention_reason,reconsider_if})=>({actor,vote,reason,fact_ids,material_objection,abstention_reason,reconsider_if}));
  const results=await Promise.allSettled(ROLES.map(actor=>call(actor,context))),opinions:Opinion[]=[],absent:string[]=[];results.forEach((r,i)=>r.status==='fulfilled'?opinions.push(r.value):absent.push(ROLES[i]));
  let revised:Opinion[]=[];
  // One bounded extra round. Only actual supplied new facts or a concrete contrary fact justify a debate.
  const material=extraFacts.length>0||opinions.some(o=>o.vote==='FOR')&&opinions.some(o=>o.vote==='AGAINST'&&o.material_objection&&o.fact_ids.length);
- if(material&&!absent.includes('CHAIR')&&absent.length<2){const round=await Promise.allSettled(opinions.map(o=>call(o.actor,{...context,opinions,extraFacts,round:1})));revised=round.flatMap(r=>r.status==='fulfilled'?[r.value]:[]);}
+ if(material&&!absent.includes('CHAIR')&&absent.length<2){const round=await Promise.allSettled(opinions.map(o=>call(o.actor,{...context,opinions:concise(opinions),extraFacts,round:1})));revised=round.flatMap(r=>r.status==='fulfilled'?[r.value]:[]);}
  let finalOpinions=revised.length===opinions.length?revised:opinions,tally=tallyReview(finalOpinions,proposal,undefined,revised.length>0);
  if(tally.decision==='REVIEW_ABSTENTIONS'&&finalOpinions.every(o=>o.vote==='ABSTAIN')&&!extraFacts.length)tally=tallyReview(finalOpinions,proposal,undefined,true);
  if(tally.decision==='REVIEW_ABSTENTIONS'){
-  const reconsidered=await Promise.allSettled(finalOpinions.filter(o=>o.vote==='ABSTAIN').map(o=>call(o.actor,{...context,opinions:finalOpinions,question:'Maintiens-tu ton abstention ? Décide sans obligation de changer de vote.'})));
+  const reconsidered=await Promise.allSettled(finalOpinions.filter(o=>o.vote==='ABSTAIN').map(o=>call(o.actor,{...context,opinions:concise(finalOpinions),question:'Maintiens-tu ton abstention ? Décide sans obligation de changer de vote.'})));
   for(const r of reconsidered)if(r.status==='fulfilled')finalOpinions=finalOpinions.map(o=>o.actor===r.value.actor?r.value:o);tally=tallyReview(finalOpinions,proposal,undefined,true);
  }
  // Chair arbitration is deliberately not inferred from its previous vote. An explicit separate response is needed.

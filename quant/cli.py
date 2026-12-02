@@ -5,6 +5,9 @@ from . import models
 
 
 def compute(request):
+    if request.get('task') == 'validation':
+        from .experiment import evaluate
+        return evaluate(request['dataset'], request['train_end'], request['validation_end'], request['test_end'])
     domain = request['domain']; rows = request['history']; cutoff = request['cutoff']; args = request['parameters']
     functions = {'basketball': models.basketball, 'tennis': models.tennis, 'football': models.football,
                  'weather': models.weather, 'esport': models.esport}

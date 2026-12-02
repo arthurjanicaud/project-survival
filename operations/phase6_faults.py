@@ -17,7 +17,8 @@ def scenario(index, directory):
     if path.exists(): raise ValueError('NEW_CAMPAIGN_DIRECTORY_REQUIRED')
     result = subprocess.run(['node', '--import', 'tsx', 'src/phase6/fault-worker.ts', str(path), point, str(index)],
                             cwd=ROOT/'council', capture_output=True, timeout=30)
-    if result.returncode == 0: raise ValueError('FAULT_NOT_TRIGGERED')
+    if result.returncode == 0 or ('FAULT_INJECTION_POINT:'+point).encode() not in result.stderr:
+        raise ValueError('FAULT_NOT_TRIGGERED_AT_REQUESTED_POINT')
     with sqlite3.connect(f'{path.as_uri()}?mode=ro', uri=True) as db:
         db.row_factory = sqlite3.Row
         if db.execute('PRAGMA integrity_check').fetchone()[0] != 'ok': raise ValueError('SQLITE_CORRUPTION')

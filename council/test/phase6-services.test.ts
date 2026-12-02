@@ -16,13 +16,15 @@ import {book} from './helpers';
 import {digest} from '../src/phase6/schema';
 import {recordLabel} from '../src/phase6/reporting';
 import {closeCalendar,startCertified} from '../src/phase6/launch';
-import {researchSelection,settlementSelection,incrementalHistory} from '../src/phase6/collector';
+import {researchSelection,settlementSelection,incrementalHistory,sportsFrame,modelCompatible} from '../src/phase6/collector';
 import {market} from './helpers';
 import {providerTransport,PublicDataStore} from '../src/phase6/providers';
 import {decodeRemote} from '../src/phase6/remote-state';
 import {seal,sha,snapshot} from '../src/node/persistence';
 import {prepareCampaign,campaignReport} from '../src/phase6/campaign';
 import {evaluateFrame} from '../src/phase6/orchestration';
+import {councilForecast} from '../src/phase6/context';
+import {buildPredictiveProof} from '../src/phase6/proof';
 const at='2026-12-01T10:00:00.000Z';
 const proposal={market:'m',side:'YES' as const,amount:'10',limit:'0.5',version:1,model_probability:.65};
 const opinion=(actor:string,vote:'FOR'|'AGAINST'|'ABSTAIN'='FOR')=>({actor,amendment:null,proposal_hash:digest(proposal),vote,reason:'Argument vérifiable et indépendant à partir du dossier.',fact_ids:[],material_objection:null,abstention_reason:vote==='ABSTAIN'?'Une donnée essentielle reste indisponible pour conclure.':null,reconsider_if:vote==='ABSTAIN'?'Après vérification de la donnée manquante.':null});
@@ -111,5 +113,37 @@ test('A real-clock shadow simulation uses the refreshed book and never funds MAI
   const observations=[{id:'fresh-source',source:'fixture',url:'https://example.org/source',published_at:null,available_at:cutoff,fetched_at:cutoff,event_at:m.start_at!,event_id:'event',entities,version:'1',quality:1,coverage:1,status:'VALIDATED' as const,values:{fixture:true},licence_reference:'fixture-only'}];
   let refreshed=0;await evaluateFrame(f.repo,'research',{cutoff,market:m,entities,history,observations,parameters:{home:'a',away:'b',competition:'fixture-league'},target:'HOME',contract:{market_id:m.id,event_id:'event',yes_entity:'a',target:'HOME',scope:'90_MINUTES',evidence_ids:['fresh-source'],station:null,timezone:null,local_day:null,unit:null}},{refreshMarket:async()=>{refreshed++;return {...m,books:{...m.books,YES:{...m.books.YES!,observed_at:new Date().toISOString(),evidence:'fresh-second-book',asks:[{price:'.49',size:'1000'}]}}};}});
   assert.equal(refreshed,1);const position=f.repo.one("SELECT * FROM p6_positions WHERE experiment='research'");assert.equal(position.portfolio,'SHADOW_QUANT');assert.equal(JSON.parse(position.payload).book.evidence,'fresh-second-book');assert.equal(JSON.parse(f.repo.one('SELECT payload FROM p6_fills WHERE position=?',position.id).payload).price,'0.49');assert.equal(f.repo.cash('research','MAIN').toFixed(),'0');assert.equal(reconcile(f.repo,'research').ok,true);
+ }finally{f.close();}
+});
+
+test('Council context keeps exact rates, counts and probabilities without repeating thousands of IDs',()=>{
+ const values={p_market:.42,p_model_raw:.64,model_version:'hash',quant_result:{method:'elo',status:'PARTIAL',events:Array.from({length:2000},(_,i)=>'event-'+i),counts:{a:23,b:24},rates:[1.23456789,2.34567891],parameters:{k:24},limitations:['Research only']}};
+ const packed=councilForecast(values);assert.equal(packed.p_model_raw,.64);assert.deepEqual(packed.quant_result?.rates,values.quant_result.rates);assert.deepEqual(packed.quant_result?.counts,values.quant_result.counts);assert.equal(packed.quant_result?.used_events,2000);assert.ok(JSON.stringify(packed).length<1000);
+});
+
+test('NBA fixture identity crosses UTC midnight without borrowing a different game or unsupported spread',async()=>{
+ const f=local();try{const start=new Date();start.setUTCDate(start.getUTCDate()+1);start.setUTCHours(1,0,0,0);const previous=new Date(start.getTime()-86400000).toISOString().slice(0,10).replace(/-/g,''),at=new Date().toISOString();
+  const m={...market(),category:'basketball' as const,question:'Raptors vs. Spurs',description:'The final score including overtime.',rules_complete:true,url:'https://polymarket.com/event/nba-tor-sas-test',outcome_labels:{YES:'Raptors',NO:'Spurs'},start_at:start.toISOString()};
+  const competitor=(name:string,id:string,homeAway:string)=>({homeAway,team:{id,name,displayName:name}}),event={id:'fixture-nba',date:start.toISOString(),competitions:[{id:'one',date:start.toISOString(),competitors:[competitor('Spurs','1','home'),competitor('Raptors','2','away')]}]};
+  const get=async(url:string)=>url.includes('limit=1000')?{events:[]}:url.endsWith('dates='+previous)?{events:[event]}:{events:[]};
+  const original=[{id:'rules',source:'Polymarket',url:m.url,published_at:null,available_at:at,fetched_at:at,event_at:m.start_at,event_id:m.group,entities:['unmatched'],version:'1',quality:.5,coverage:0,status:'PARTIAL' as const,values:{excerpt:m.description},licence_reference:m.url}];
+  const result=await sportsFrame({get} as any,new PublicDataStore(f.repo),m,original);assert.ok(result);assert.equal(result!.parameters.a,'espn:basketball/nba:2');assert.equal(result!.parameters.b,'espn:basketball/nba:1');assert.equal(String(result!.observations[1].values.fixture_url).endsWith('dates='+previous),true);
+  assert.equal(modelCompatible({...m,question:'Spread: Raptors (-2.5)'}),false);assert.equal(researchSelection([{...m,id:'spread',question:'Spread: Raptors (-2.5)'},{...m,id:'winner'}],()=>null,1)[0].id,'winner');
+ }finally{f.close();}
+});
+
+test('A matching dataset hash cannot launder invented certificate scores into APPROVED',()=>{
+ const f=local();try{const method='verified-candidate';f.repo.registerMethod(method,{domain:'football'});changeMethod(f.repo,method,'SHADOW',{});changeMethod(f.repo,method,'VALIDATING',{});
+  const windows={train_end:'2026-10-01T00:00:00.000Z',validation_end:'2026-11-01T00:00:00.000Z',test_end:'2026-11-30T00:00:00.000Z'};registerProtocol(f.repo,method,{...windows,registered_at:'2026-11-01T00:00:00.000Z',test_start:'2026-11-02T00:00:00.000Z',minimum_events:100,minimum_trades:10,minimum_net_return:0,owner_authorized:true});
+  const certificate={partition:'TEST',independent_events:100,...windows,dataset_hash:'d'.repeat(64),code_hash:'a'.repeat(64),model_brier:.1,market_brier:.2,model_log_loss:.3,market_log_loss:.5,improvement_lower95:.02,improvement_upper95:.1,net_return:.01,missing_books:0,event_purged:true,label_availability_checked:true,development_archives:false,report_hash:'f'.repeat(64)};
+  f.repo.run('INSERT INTO p6_meta VALUES(?,?)','verified-report:'+certificate.report_hash,JSON.stringify({kind:'PREDICTIVE',method,dataset_hash:certificate.dataset_hash,certificate_hash:'wrong'}));assert.throws(()=>changeMethod(f.repo,method,'APPROVED',certificate,at),/UNVERIFIED_REPORT/);assert.equal(f.repo.method(method).status,'VALIDATING');
+ }finally{f.close();}
+});
+
+test('Real Python proof computation refuses an empty reserved TEST and never promotes MAIN',async()=>{
+ const f=local();try{f.repo.initialize('research','RESEARCH');const now=Date.now(),iso=(hours:number)=>new Date(now+hours*3600000).toISOString(),method='empty-quant';f.repo.registerMethod(method,{portfolio:'SHADOW_QUANT',domain:'football',quant_code:'a'.repeat(64)});
+  const windows={train_end:iso(-24),validation_end:iso(-12),test_end:iso(48)};registerProtocol(f.repo,method,{...windows,registered_at:iso(0),test_start:iso(1),minimum_events:100,minimum_trades:10,minimum_net_return:0,owner_authorized:true});
+  await assert.rejects(()=>buildPredictiveProof(f.repo,'research',method,{...windows,test_end:iso(47)},iso(49)),/UNRESERVED/);
+  const proof=await buildPredictiveProof(f.repo,'research',method,windows,iso(49));assert.equal(proof.evidence.eligible,false);assert.equal(proof.evidence.certificate,null);assert.ok(proof.evidence.reasons.includes('INSUFFICIENT_INDEPENDENT_TEST_EVENTS'));assert.equal(proof.evidence.statistical.comparisons.quant_raw.model.events,0);assert.equal(f.repo.method(method).status,'RESEARCH');assert.equal(f.repo.cash('research','MAIN').toFixed(),'0');
  }finally{f.close();}
 });

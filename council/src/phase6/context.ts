@@ -10,3 +10,10 @@ export function independentContext(input:FrameInput){
  const material=digest({market:input.market.id,rules:input.market.description,contract,history_hash:digest(rows),facts:input.observations.map(o=>({source:o.source,version:o.version,values:o.values}))});
  return {material,context:{task:'Prévision indépendante pour SHADOW_LLM ; aucun modèle quantitatif ni autre avis fourni.',market:input.market.question,rules:input.market.description,contract:input.contract,cutoff:input.cutoff,source_ids:input.observations.map(o=>o.id),observations,history,limitations:['Only the reported facts are known. Missing injury, lineup or roster information must stay unknown.','Recent history is a bounded excerpt. The immutable dataset hash identifies all underlying model inputs.'],dataset_hash:digest(input.history)}};
 }
+
+/** Detailed datasets stay immutable in storage. Council reads exact numeric
+ * results and their references, without repeating thousands of historical IDs. */
+export function councilForecast<T extends Record<string,any>>(values:T){
+ const {quant_result,...summary}=values;
+ return {...summary,quant_result:quant_result?{method:quant_result.method??null,status:quant_result.status??null,reason:quant_result.reason??null,rates:quant_result.rates??null,parameters:quant_result.parameters??null,counts:quant_result.counts??null,used_events:quant_result.events?.length??0,limitations:quant_result.limitations??[]}:null};
+}

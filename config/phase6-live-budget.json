@@ -1,0 +1,11 @@
+{
+  "approved_by_owner": true,
+  "total_eur": "100",
+  "daily_eur": "20",
+  "deployment": "gpt-6.1-sol-3",
+  "approved_at": "2026-12-02T18:23:17.230Z",
+  "credits_only": true,
+  "credit_coverage_verified": true,
+  "scope": "LIVE_EXPERIMENT",
+  "authorization_source": "Owner explicitly selected 100 EUR total / 20 EUR per day for the official seven-day phase 6 in chat on 2026-12-02."
+}

@@ -1,39 +1,37 @@
-# Phase 6 — décision de lancement
+# Phase 6 — état réel de préparation
 
-## Avancement du 2 décembre 2026
+État du 2 décembre 2026 : **NO GO MAIN**. Aucun START officiel n’a été exécuté. Le code de recherche, les six comptes, le moteur financier, les agents Azure, le conseil et le dashboard sont reliés. Une méthode implémentée n’est pas une méthode approuvée.
 
-Le chemin MAIN prépare maintenant le choix d’un champion approuvé, la calibration et un lancement conditionné par certificat et autorisation explicite. La CLI de développement continue de refuser START. Les corrections de rotation des recherches, de priorité aux fonds en attente de règlement, de disponibilité immuable des résultats et de reprise des appels Azure incertains sont testées. La collecte réelle a abouti depuis GitHub sur cinq domaines, mais plusieurs dossiers restent non qualifiés, notamment en raison de refus HTTP 403 sur des routes sportives détaillées. Aucun modèle n’est APPROVED. Publication durable, arbitrages/amendements persistants, données complètes, TEST indépendant et endurance représentative restent à terminer.
+## Vérifié
 
-## Mise à jour du développement — 1 décembre 2026
+- Trois workflows du commit `45784a9` réussis : Checks (46936701688), reconstruction (46936701725) et collecte/publication/restauration cloud (46936702224). Les modifications postérieures nécessitent leurs propres vérifications.
+- Collecte des cinq domaines depuis GitHub, état durable isolé des anciennes phases, sauvegarde AES-GCM et restauration des octets réellement téléversés.
+- Comptes et journal indépendants, montants Decimal, exécution contre les asks, frais propres au marché, règlement unique et rapprochement comptable.
+- Amendements revotés avec nouvelle empreinte ; arbitrage séparé ; aucune modification d’une probabilité par un vote.
+- Relecture du carnet après raisonnement ; conservation du prix limite voté ; aucune exécution antidatée après le débat.
+- 500 interruptions Node supplémentaires le 2 décembre, avec preuve que chaque point d’injection a effectivement été atteint : `output/phase6-faults/20261202T183159Z/report.json`, 500/500 cohérents.
+- Enveloppe pré-compétition : 300 EUR de crédits existants autorisés ; sous-enveloppe du test cloud : 30 EUR au total, 15 EUR/jour. Semaine officielle autorisée séparément : 100 EUR au total, 20 EUR/jour.
 
-État après implémentation initiale : **NO GO MAIN**, aucun START. OK local : six comptes isolés, moteur monétaire, garde de méthodes non approuvées, contrôles de risque et de fraîcheur, sauvegarde/restauration, tests de panne, dashboard connecté et essais Azure dans une base de validation. Budget tests approuvé : 300 EUR de crédits existants, confirmé par le propriétaire. BLOQUANTS : données complètes par domaine, intégration champion/calibration MAIN et comparateurs investis, réservations concurrentes, arbitrages/amendements persistants, publication/restore GitHub, vrai échantillon TEST, ablations après frais, endurance représentative 48–72 h, budget de la semaine et autorisation explicite. Aucun gain de fiabilité locale n'autorise à déclarer une capacité à battre le marché.
+## Validation préparatoire autonome
 
-Les sections suivantes conservent le constat et le protocole de l’audit initial.
+`phase6-campaign.yml` prépare explicitement une campagne RESEARCH de 48 heures, jamais les sept jours officiels. Cinq comparateurs sont crédités de 1 000 EUR fictifs chacun ; MAIN reste vide et ne peut pas investir en RESEARCH. Les positions des comparateurs utilisent des prix réels et restent fictives. Les décisions manquantes ne sont pas remplacées par une activité artificielle.
 
-Date : 1 décembre 2026. **NO GO MAIN. NO START exécuté.** Les documents sont livrés ; la reconstruction applicative et ses validations restent à réaliser.
+Le relais et le cron GitHub utilisent le même verrou. Chaque runner restaure la base, attend un créneau réel, collecte, évalue, simule les ordres admissibles, publie, restaure le nouveau fichier et relaie si la campagne continue. Les créneaux manqués restent dans le dénominateur. Les règlements encore en attente continuent à être recherchés après la période, sans inventer un remboursement.
 
-| Précondition | Preuve actuelle | Statut |
-|---|---|---|
-| Préservation des phases 1–5 | archives lues et rapprochées, hashes phases 4/5 contrôlés | OK audit |
-| Finance historique | 10/10 comptes phases 1/2, fonds 3/4/5 réconciliés | OK audit, pas validation six nouveaux comptes |
-| Six portefeuilles isolés | non implémentés | BLOQUANT |
-| Risk Engine 10 % pire scénario | politique candidate seulement | BLOQUANT |
-| Modèles/main registry | aucune méthode APPROVED | BLOQUANT |
-| Test prédictif hors développement | non constitué | BLOQUANT |
-| ReadError et sortie durable | constat établit le défaut, correctif/reproduction à faire | BLOQUANT |
-| Campagne de pannes | tests existants réussis, nouvelle campagne manquante | BLOQUANT |
-| Endurance 48–72 h, >=99 % | non commencée | BLOQUANT |
-| Données et droits par domaine | HTTP partiellement vérifié, modèles/sources incomplets | BLOQUANT |
-| Dashboard six fonds connecté | non implémenté | BLOQUANT |
-| Budget Azure approuvé phase 6 | montant non validé | BLOQUANT |
-| Autorisation explicite MAIN | aucune ; instruction actuelle interdit START | BLOQUANT |
+Le rapport indique explicitement que la seule durée ne certifie pas une charge financière représentative. Il faut examiner les appels Azure, conseils, prévisions et exécutions réellement obtenus. Aucun résultat de 48 heures n’est déclaré acquis à l’avance.
 
-## Procédure future
+## Ce qui empêche encore un départ officiel
 
-Geler code, règles de perte, définitions de comparaison, modèles, sources et critères de promotion. Produire des certificats horodatés référençant les hashes des données et des rapports de test. Présenter les preuves au propriétaire avant toute activation de MAIN ; la seule présence d'un fichier APPROVED ou d'un test vert ne suffit pas.
+1. Aucune méthode n’a encore un certificat TEST indépendant admissible. Les cinq anciennes phases restent du développement ; elles ne sont pas recyclées en TEST.
+2. Il faut des prévisions datées, leurs règlements officiels, une comparaison au marché sur les mêmes événements, l’incertitude statistique et des exécutions nettes vérifiables. L’insuffisance doit rester un refus, même après 48 heures.
+3. Les sources météo, tennis et esport restent actives en recherche mais ne produisent pas toutes les caractéristiques nécessaires aux nouveaux modèles. Elles peuvent rester exclues de MAIN.
+4. Le test réel de 48–72 heures à charge représentative et au moins 99 % de créneaux complets n’est pas terminé. Des tests unitaires ou 500 crashes ne le remplacent pas.
+5. L’activation opérationnelle de MAIN et son certificat final ne doivent être finalisés qu’après ces preuves et leur présentation au propriétaire. La CLI de développement ne possède pas START.
 
-La commande START dédiée devra exiger l'identifiant de la nouvelle expérience, le certificat admissible et la confirmation explicite ; répéter START ne crédite pas de nouveau capital. End_at = started_at + 168 h ; marge de sélection des événements figée à six heures sauf protocole différent adopté avant START. Clôture calendaire et comptable séparées, aucun remboursement inventé.
+## Contrat de promotion
 
-Sans avantage prédictif suffisamment démontré : MAIN reste en cash/non activé, données et méthodes restent en recherche SHADOW selon une procédure séparée autorisée. Ni l'envie d'avoir des paris ni une endurance technique réussie ne permettent d'abaisser les seuils ou de choisir rétroactivement le meilleur shadow comme fonds officiel.
+La préinscription réserve les fenêtres TRAIN/VALIDATION/TEST et les seuils avant TEST ; elle ne peut pas être antidatée en recherche réelle. `predictive-proof` construit les scores depuis les prévisions immuables, y compris sans mise, et les exécutions réelles SHADOW_QUANT. Un événement n’est pas remplacé par sa meilleure prévision tardive. Les résultats manquants, annulations et carnets absents sont séparés.
 
-Les fichiers `PHASE6_BACKTEST_REPORT.md`, `PHASE6_RELIABILITY_REPORT.md` et `PHASE6_COST_REPORT.md` sont des états de preuves et des protocoles tant que les nouvelles mesures n'existent pas. Ne pas les présenter comme des expériences réussies.
+Une preuve porte l’empreinte du jeu, du code et du certificat exact. `approve-proof` ne promeut que les rapports admissibles. La calibration diagnostique ne remplace pas le modèle réellement exécuté dans le certificat. Les preuves et protocoles sont immuables. Le vote, le désir d’activité et un fichier APPROVED ne suffisent jamais.
+
+Le START officiel devra figer les champions, règles, référence FX, budget et code, créditer une seule fois les six comptes, et enregistrer end_at = started_at + 168 heures. La clôture calendaire bloque les nouveaux paris ; la clôture comptable attend les paiements officiels.
