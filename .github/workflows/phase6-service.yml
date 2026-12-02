@@ -8,7 +8,7 @@ on:
         default: false
   push:
     branches: [codex/phase6-audit]
-    paths: [.github/workflows/phase6-service.yml]
+    paths: [.github/workflows/phase6-service.yml, 'council/src/phase6/**']
 permissions:
   contents: write
 concurrency:
