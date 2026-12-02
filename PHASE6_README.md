@@ -2,6 +2,15 @@
 
 État au 1 décembre 2026 : développement et validation, **pas une compétition lancée**. Les phases 1 à 5 restent intactes. Le code est isolé dans `council/src/phase6` et `quant`. Le moteur existant des archives n'est pas remplacé en production.
 
+
+## Vérifications distantes du 2 décembre 2026
+
+La publication durable est maintenant raccordée : branche `phase6-state`, release chiffrée `phase6-checkpoints`, manifeste authentifié et téléchargement/restauration effectifs vérifiés dans le workflow 46934098315. Les références Git sont explicites pour éviter une confusion entre tag et branche. Les archives des phases 1–5 ne sont pas modifiées. Le dashboard peut lire `refs/heads/phase6-state/data/phase6/state.json`.
+
+Le conseil dispose maintenant d’un arbitrage séparé, persistant et lié à l’empreinte de la proposition. Le président peut annuler malgré son premier vote favorable ; le risque et la probabilité restent inchangés. L’exploration exclut les rencontres déjà commencées pour les modèles actuellement limités à l’avant-match.
+
+Les historiques sportifs sur une longue plage peuvent renvoyer HTTP 400. La collecte utilise alors des requêtes journalières bornées, avec leurs références et dates réelles, sans reconstruire de matchs absents. Cette modification est en vérification réelle. Aucune de ces avancées ne constitue une méthode APPROVED ou une endurance représentative de 48 heures.
+
 ## Ce qui fonctionne
 
 Six comptes SQLite indépendants, montants Decimal et journal append-only ; achats contre les asks archivés, frais du marché, règlements idempotents, conversion figée ; Risk Engine avec pire scénario, pertes réalisées et engagements ; données bitemporelles, contrats d'outcome explicites et historique d'entrée conservé ; modèles candidats des cinq domaines ; split temporel, calibration logistique, combinaison quant/IA/marché et bootstrap par événement ; registre avec preuves et quarantaine ; conseil indépendant, votes versionnés et reprise bornée ; Azure avec cache, usage mesuré distinct de l'estimation, budgets approuvés et réponses perdues UNKNOWN ; sauvegarde AES-GCM vérifiée, restauration et export ; dashboard à sept rubriques relié à un état issu de cette base.
