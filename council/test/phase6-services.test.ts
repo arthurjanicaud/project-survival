@@ -21,6 +21,8 @@ import {market} from './helpers';
 import {providerTransport,PublicDataStore} from '../src/phase6/providers';
 import {decodeRemote} from '../src/phase6/remote-state';
 import {seal,sha,snapshot} from '../src/node/persistence';
+import {prepareCampaign,campaignReport} from '../src/phase6/campaign';
+import {evaluateFrame} from '../src/phase6/orchestration';
 const at='2026-12-01T10:00:00.000Z';
 const proposal={market:'m',side:'YES' as const,amount:'10',limit:'0.5',version:1,model_probability:.65};
 const opinion=(actor:string,vote:'FOR'|'AGAINST'|'ABSTAIN'='FOR')=>({actor,amendment:null,proposal_hash:digest(proposal),vote,reason:'Argument vérifiable et indépendant à partir du dossier.',fact_ids:[],material_objection:null,abstention_reason:vote==='ABSTAIN'?'Une donnée essentielle reste indisponible pour conclure.':null,reconsider_if:vote==='ABSTAIN'?'Après vérification de la donnée manquante.':null});
@@ -91,5 +93,23 @@ test('Cold history collection stays bounded, shares its slot budget and progress
   const first=await incrementalHistory({get} as any,store,'basketball/nba',new Date(at),3);assert.equal(calls,3);assert.equal(first.events.length,3);
   await incrementalHistory({get} as any,store,'basketball/nba',new Date(at),3);assert.equal(calls,3);
   const second=await incrementalHistory({get} as any,new PublicDataStore(f.repo),'basketball/nba',new Date(Date.parse(at)+600000),3);assert.equal(calls,6);assert.equal(second.events.length,6);assert.ok(second.events.every(e=>e._p6_source_url&&e._p6_fetched_at));
+ }finally{f.close();}
+});
+
+test('A bounded precompetition campaign credits only five shadows once and counts missing elapsed slots',()=>{
+ const f=local();try{f.repo.initialize('research','RESEARCH');const config={hours:48,code_hash:'a'.repeat(40),scope:'PRECOMPETITION_SHADOW',budget:{approved_by_owner:true,total_eur:'30',daily_eur:'15',deployment:'fixture',approved_at:at,credits_only:true,credit_coverage_verified:true}},fx={usd_per_eur:'1.1',reference_date:'2026-12-01',source:'fixture',method:'fixture'};
+  const c=prepareCampaign(f.repo,'research',config,fx,at);prepareCampaign(f.repo,'research',config,fx,at);assert.equal(c.official_start,false);assert.equal(f.repo.cash('research','MAIN').toFixed(),'0');assert.equal(f.repo.cash('research','SHADOW_QUANT').toFixed(),'1100');assert.equal(reconcile(f.repo,'research').ok,true);assert.throws(()=>prepareCampaign(f.repo,'research',{...config,hours:72},fx,at),/IMMUTABLE/);
+  const report=campaignReport(f.repo,'research','2026-12-01T10:21:00.000Z')!;assert.equal(report.expected,2);assert.equal(report.complete,0);assert.equal(report.availability,0);assert.equal(report.slots[0].status,'MISSED');assert.equal(report.main_authorized,false);
+  const state=publishLocal(f.repo,'research',join(f.dir,'research.json'));assert.equal(state.portfolios[0].profit_eur,null);assert.equal(state.portfolios[0].funded,false);assert.equal(state.portfolios[0].drawdown,null);
+ }finally{f.close();}
+});
+
+test('A real-clock shadow simulation uses the refreshed book and never funds MAIN',async()=>{
+ const f=local();try{const start=new Date(Date.now()-600000).toISOString(),cutoff=new Date().toISOString();f.repo.initialize('research','RESEARCH');prepareCampaign(f.repo,'research',{hours:48,code_hash:'a'.repeat(40),scope:'PRECOMPETITION_SHADOW',budget:{approved_by_owner:true,total_eur:'30',daily_eur:'15',deployment:'fixture',approved_at:start,credits_only:true,credit_coverage_verified:true}},{usd_per_eur:'1',reference_date:cutoff.slice(0,10),source:'fixture',method:'fixture'},start);
+  const m={...market(),id:'refresh-market',group:'event',rules_complete:true,books:{YES:{...book(),observed_at:cutoff},NO:{...book(),asset_id:'tokenNO',observed_at:cutoff}},event_end_at:new Date(Date.now()+12*3600000).toISOString()},entities=['a','b'];
+  const history=Array.from({length:40},(_,i)=>({event_id:String(i),event_at:new Date(Date.UTC(2026,0,i+1)).toISOString(),available_at:new Date(Date.UTC(2026,0,i+1,2)).toISOString(),domain:'football',competition:'fixture-league',home:'a',away:'b',home_goals:2,away_goals:0,scope:'90_MINUTES'}));
+  const observations=[{id:'fresh-source',source:'fixture',url:'https://example.org/source',published_at:null,available_at:cutoff,fetched_at:cutoff,event_at:m.start_at!,event_id:'event',entities,version:'1',quality:1,coverage:1,status:'VALIDATED' as const,values:{fixture:true},licence_reference:'fixture-only'}];
+  let refreshed=0;await evaluateFrame(f.repo,'research',{cutoff,market:m,entities,history,observations,parameters:{home:'a',away:'b',competition:'fixture-league'},target:'HOME',contract:{market_id:m.id,event_id:'event',yes_entity:'a',target:'HOME',scope:'90_MINUTES',evidence_ids:['fresh-source'],station:null,timezone:null,local_day:null,unit:null}},{refreshMarket:async()=>{refreshed++;return {...m,books:{...m.books,YES:{...m.books.YES!,observed_at:new Date().toISOString(),evidence:'fresh-second-book',asks:[{price:'.49',size:'1000'}]}}};}});
+  assert.equal(refreshed,1);const position=f.repo.one("SELECT * FROM p6_positions WHERE experiment='research'");assert.equal(position.portfolio,'SHADOW_QUANT');assert.equal(JSON.parse(position.payload).book.evidence,'fresh-second-book');assert.equal(JSON.parse(f.repo.one('SELECT payload FROM p6_fills WHERE position=?',position.id).payload).price,'0.49');assert.equal(f.repo.cash('research','MAIN').toFixed(),'0');assert.equal(reconcile(f.repo,'research').ok,true);
  }finally{f.close();}
 });

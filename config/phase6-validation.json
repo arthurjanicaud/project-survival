@@ -1,0 +1,15 @@
+{
+  "hours": 48,
+  "scope": "PRECOMPETITION_SHADOW",
+  "budget": {
+    "approved_by_owner": true,
+    "total_eur": "30",
+    "daily_eur": "15",
+    "deployment": "gpt-6.1-sol-3",
+    "approved_at": "2026-12-01T19:48:51.106896Z",
+    "credits_only": true,
+    "credit_coverage_verified": true,
+    "scope": "PRECOMPETITION_SHADOW",
+    "allocation": "30 EUR subset of the owner's 300 EUR precompetition Azure credit authorization; excludes the official week."
+  }
+}

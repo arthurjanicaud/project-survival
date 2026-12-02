@@ -27,7 +27,7 @@ export async function collectResearch(repo:Phase6Repository,experiment:string,tr
  for(const domain of CATEGORIES)runtime.enqueue(domain,'COLLECT',{domain},experiment+':collect:'+domain+':'+slot);
  const outcomes:any[]=[];
  await runtime.process(async job=>{
-  const deadline=e.end_at||new Date(Date.now()+162*3600000).toISOString();let raw:any[];
+  const deadline=e.end_at?new Date(Date.parse(e.end_at)-e.policy.settlement_margin_hours*3600000).toISOString():new Date(Date.now()+162*3600000).toISOString();let raw:any[];
   try{raw=await markets.catalog(job.domain,deadline);}catch(error){repo.event(job.id+':discovery-error',experiment,'PROVIDER_ERROR',{domain:job.domain,code:String(error)});throw error;}
   const available=raw.flatMap(r=>{try{const m=normalize(r,job.domain),supportedHorizon=m.category==='weather'||!!m.start_at&&Date.parse(m.start_at)>Date.now();return m.active&&supportedHorizon&&Date.parse(m.event_end_at)>Date.now()&&Date.parse(m.event_end_at)<=Date.parse(deadline)?[m]:[];}catch{return [];}}).sort((a,b)=>Date.parse(a.event_end_at)-Date.parse(b.event_end_at));
   repo.event(job.id+':discovered',experiment,'DISCOVERY',{domain:job.domain,count:raw.length,eligible:available.length});
@@ -41,7 +41,7 @@ export async function collectResearch(repo:Phase6Repository,experiment:string,tr
    let input:FrameInput={cutoff,market:m,observations,entities,history:[],parameters:{}};
    try{const structured=await sportsFrame(markets,store,m,observations);if(structured)input=structured;}
    catch(error){repo.event(job.id+':feature-error:'+m.id,experiment,'PROVIDER_ERROR',{domain:job.domain,market:m.id,stage:'STRUCTURED_HISTORY',code:String(error)});}
-   const result=await evaluateFrame(repo,experiment,input,options);outcomes.push({domain:job.domain,market:m.id,quality:result.quality});
+   const result=await evaluateFrame(repo,experiment,input,{...options,refreshMarket:async id=>{store.saveMarket(m);const fresh=await markets.inspect(id,true);fresh.group=m.group;fresh.event_title=m.event_title;fresh.url=m.url;return fresh;}});outcomes.push({domain:job.domain,market:m.id,quality:result.quality});
    store.set('research-seen:'+m.id,{at:input.cutoff,event:m.group,quality:result.quality});
   }
  },5);
@@ -91,11 +91,11 @@ async function sportsFrame(markets:Markets,store:PublicDataStore,m:Market,origin
 }
 
 /** Cold histories advance by at most eight requests per league/slot. Every saved
- * feed keeps its real retrieval time; a new cycle does not download all 60 days. */
+ * feed keeps its real retrieval time; a new cycle does not download all 120 days. */
 export async function incrementalHistory(markets:Pick<Markets,'get'>,store:PublicDataStore,league:string,now=new Date(),maximum=8){
  const slot=Math.floor(now.getTime()/600000),batchKey='history-batch:'+league+':'+slot;
  let used=store.get<number>(batchKey)||0;const events=new Map<string,any>();let fetched_at='';
- for(let back=0;back<60;back++){
+ for(let back=0;back<120;back++){
   const day=new Date(now.getTime()-back*86400000).toISOString().slice(0,10).replace(/-/g,''),url='https://site.api.espn.com/apis/site/v2/sports/'+league+'/scoreboard?dates='+day,cacheKey='history-feed:'+url;
   let saved=store.get<any>(cacheKey);const ttl=back<3?3600000:7*86400000;
   if((!saved||now.getTime()-Date.parse(saved.fetched_at)>ttl)&&used<maximum){

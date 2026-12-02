@@ -36,3 +36,13 @@ export async function publishRemote(repo:Phase6Repository,experiment:string,path
  const destination=join(checkout,'data/phase6/state.json');mkdirSync(dirname(destination),{recursive:true});writeFileSync(destination,JSON.stringify(enrichSnapshot(repo,experiment)));writeFileSync(join(checkout,'phase6-manifest.json'),JSON.stringify(manifest));
  git(checkout,['add','data/phase6/state.json','phase6-manifest.json']);git(checkout,['commit','-m','Phase 6 durable research checkpoint [skip ci]']);git(checkout,['push','origin','HEAD:refs/heads/phase6-state']);return manifest;
 }
+
+/** Called only after downloading and validating the newly uploaded checkpoint.
+ * Retain the current file, three recent predecessors and one per day for a week. */
+export async function pruneRemote(verified:Manifest){
+ const release=await github('/releases/tags/phase6-checkpoints?at='+Date.now());const assets:any[]=[];
+ for(let page=1;page<=10;page++){const batch=await github('/releases/'+release.id+'/assets?per_page=100&page='+page+'&at='+Date.now());assets.push(...batch);if(batch.length<100)break;}
+ const backups=assets.filter(a=>/^phase6-[a-f0-9-]+\.enc$/.test(a.name)).sort((a,b)=>b.id-a.id),keep=new Set<number>([verified.asset_id,...backups.slice(0,4).map(a=>a.id)]),days=new Set<string>();
+ for(const a of backups){const day=a.created_at?.slice(0,10);if(day&&!days.has(day)&&Date.now()-Date.parse(a.created_at)<7*86400000){days.add(day);keep.add(a.id);}}
+ let removed=0;for(const old of backups)if(!keep.has(old.id)){await github('/releases/assets/'+old.id,'DELETE');removed++;}return {retained:backups.length-removed,removed};
+}

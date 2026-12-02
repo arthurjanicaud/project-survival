@@ -27,7 +27,8 @@ export async function computeQuant(request:unknown){
  });
 }
 export type FrameInput={cutoff:string;market:Market;observations:Observation[];entities:string[];history:any[];parameters:Record<string,unknown>;target?:'HOME'|'DRAW'|'AWAY'|number;contract?:unknown};
-export async function evaluateFrame(repo:Phase6Repository,experiment:string,input:FrameInput,options:{azure?:Phase6Azure;council?:boolean}={}){
+export type EvaluationOptions={azure?:Phase6Azure;council?:boolean;refreshMarket?:(id:string)=>Promise<Market>};
+export async function evaluateFrame(repo:Phase6Repository,experiment:string,input:FrameInput,options:EvaluationOptions={}){
  const e=repo.experiment(experiment);if(e.mode!=='FIXTURE'&&Date.parse(input.cutoff)>Date.now())throw Error('FUTURE_DECISION_CUTOFF');
  const contract=matchContract(input.market,input.entities,input.observations,input.contract,input.parameters,input.target);
  const historyHash=repo.putDataset(input.history,input.cutoff);
@@ -76,20 +77,33 @@ export async function evaluateFrame(repo:Phase6Repository,experiment:string,inpu
   if(portfolio==='MAIN'&&!mainQualified){end('MODEL_UNVALIDATED');continue;}
   if(portfolio==='SHADOW_CASH'){end('CASH_REFERENCE');continue;}
   if(probability===null){end(portfolio==='SHADOW_LLM'?llmStatus:'NO_SUPPORTED_FORECAST');continue;}
+  if(repo.one('SELECT id FROM p6_positions WHERE experiment=? AND portfolio=? AND (market=? OR event=?)',experiment,portfolio,input.market.id,input.market.group)){end('DUPLICATE_EVENT');continue;}
   advance('FORECAST_COMPUTED');advance('CALIBRATION_CHECKED');
   const choices=(['YES','NO'] as const).flatMap(side=>{const b=input.market.books[side];if(!b?.asks.length)return [];const price=D(b.asks[0].price),p=side==='YES'?probability:1-probability,fee=D(b.fee_rate).mul(price.mul(D(1).minus(price)).pow(b.fee_exponent));return [{side,book:b,price,p,edge:D(p).minus(price).minus(fee)}];}).sort((a,b)=>b.edge.cmp(a.edge));
   const choice=choices[0];if(!choice||choice.edge.lt(e.policy.minimum_edge)){end('NO_DEMONSTRATED_EDGE');continue;}
-  if(!['FIXTURE','LIVE'].includes(e.mode)||e.status!=='RUNNING'){end('RESEARCH_UNFUNDED');continue;}
+  const shadowCampaign=e.mode==='RESEARCH'&&portfolio!=='MAIN'&&!!repo.one('SELECT payload FROM p6_meta WHERE key=?','frozen:research:'+experiment);
+  if((!['FIXTURE','LIVE'].includes(e.mode)&&!shadowCampaign)||e.status!=='RUNNING'){end('RESEARCH_UNFUNDED');continue;}
   if(portfolio==='MAIN'&&(!options.council||!options.azure)){end('COUNCIL_UNAVAILABLE');continue;}
   advance('PROPOSAL_READY');
   let executionChoice=choice,executionStake=D('10').mul(e.fx).toFixed(),executionLimit=choice.price.toFixed();
-  if(options.council&&options.azure){const proposal={market:input.market.id,side:choice.side,amount:D('10').mul(e.fx).toFixed(),limit:choice.price.toFixed(),version:1,model_probability:probability};let reviewed=await reviewWithAmendment(repo,f.id,proposal,{observations:input.observations,forecast:values,exposure:repo.snapshot(experiment).portfolios.find(p=>p.id===portfolio)},(actor,context)=>options.azure!.ask(f.id,actor,context,Review));if(reviewed.tally.decision==='CHAIR_REVIEW')reviewed=await arbitrateDossier(repo,reviewed.id,context=>options.azure!.ask(f.id,'CHAIR',context,Arbitration));if(reviewed.tally.decision!=='APPROVE'){end('COUNCIL_'+reviewed.tally.decision);continue;}const side=reviewed.proposal.side as 'YES'|'NO',book=input.market.books[side];if(!book){end('INSUFFICIENT_LIQUIDITY');continue;}executionChoice={...choice,side,book,p:side==='YES'?probability:1-probability};executionStake=reviewed.proposal.amount;executionLimit=reviewed.proposal.limit;advance('REVIEWED',reviewed);}
-  else advance('REVIEWED',{...values,review:'Deterministic fixture-only path; no fabricated council speeches or votes.'});
+  if(portfolio==='SHADOW_QUANT'){
+   const preview=execute(choice.book,executionStake,executionLimit,input.cutoff);if(!preview.fills.length){end(preview.reason);continue;}
+   const risk=repo.exposure(experiment,portfolio,method,input.cutoff,{cost:preview.spent,domain:input.market.category,event:input.market.group,sources:[...new Set(input.observations.map(o=>o.source))],model:modelVersion,method});if(!risk.allowed){end(risk.code!);continue;}
+  }
+  const auditOnly=shadowCampaign&&portfolio==='SHADOW_QUANT',needsCouncil=portfolio==='MAIN'||portfolio==='SHADOW_HYBRID'||auditOnly;
+  if(options.council&&options.azure&&needsCouncil){const proposal={market:input.market.id,side:choice.side,amount:D('10').mul(e.fx).toFixed(),limit:choice.price.toFixed(),version:1,model_probability:probability};let reviewed=await reviewWithAmendment(repo,f.id,proposal,{observations:input.observations,forecast:values,exposure:Object.fromEntries(Object.entries(repo.snapshot(experiment).portfolios.find(p=>p.id===portfolio)!).filter(([key])=>key!=='positions'))},(actor,context)=>options.azure!.ask(f.id,actor,context,Review));if(reviewed.tally.decision==='CHAIR_REVIEW')reviewed=await arbitrateDossier(repo,reviewed.id,context=>options.azure!.ask(f.id,'CHAIR',context,Arbitration));if(auditOnly){repo.event(id+':council-ablation',experiment,'COUNCIL_RESEARCH_REVIEW',{review:reviewed.id,decision:reviewed.tally.decision,quant_execution_independent:true});advance('REVIEWED',{audit_only:true,review:reviewed.id});}else{if(reviewed.tally.decision!=='APPROVE'){end('COUNCIL_'+reviewed.tally.decision);continue;}const side=reviewed.proposal.side as 'YES'|'NO',book=input.market.books[side];if(!book){end('INSUFFICIENT_LIQUIDITY');continue;}executionChoice={...choice,side,book,p:side==='YES'?probability:1-probability};executionStake=reviewed.proposal.amount;executionLimit=reviewed.proposal.limit;advance('REVIEWED',reviewed);}}
+  else advance('REVIEWED',{...values,review:'Deterministic comparator path; no fabricated council speeches or votes.'});
   try{
-   const preview=execute(executionChoice.book,executionStake,executionLimit,input.cutoff);if(!preview.fills.length){end(preview.reason);continue;}
+   let executionAt=input.cutoff;
+   if(e.mode!=='FIXTURE'){
+    if(!options.refreshMarket)throw Error('FRESH_EXECUTION_QUOTE_REQUIRED');const fresh=await options.refreshMarket(input.market.id);executionAt=new Date().toISOString();
+    if(!fresh.active||fresh.resolved||fresh.group!==input.market.group||fresh.event_end_at!==input.market.event_end_at)throw Error('MARKET_CHANGED_AFTER_REVIEW');
+    const book=fresh.books[executionChoice.side];if(!book||book.asset_id!==executionChoice.book.asset_id)throw Error('ORDERBOOK_ASSET_MISMATCH');executionChoice={...executionChoice,book};
+   }
+   const preview=execute(executionChoice.book,executionStake,executionLimit,executionAt);if(!preview.fills.length){end(preview.reason);continue;}
    const exposure={cost:preview.spent,domain:input.market.category,event:input.market.group,sources:[...new Set(input.observations.map(o=>o.source))],model:modelVersion,method};
-   const risk=repo.exposure(experiment,portfolio,method,input.cutoff,exposure);if(!risk.allowed)throw Error(risk.code!);advance('RISK_CHECKED',risk);advance('EXECUTION_CHECKED',preview);
-   const execution=repo.buy({id,experiment,portfolio,market:input.market.id,event:input.market.group,method,frame:f.id,side:executionChoice.side,stake:executionStake,limit:executionLimit,probability:executionChoice.p,exposure:{cost:'0',domain:input.market.category,event:input.market.group,sources:[...new Set(input.observations.map(o=>o.source))],model:modelVersion,method},book:executionChoice.book,at:input.cutoff,event_end_at:input.market.event_end_at});
+   const risk=repo.exposure(experiment,portfolio,method,executionAt,exposure);if(!risk.allowed)throw Error(risk.code!);advance('RISK_CHECKED',risk);advance('EXECUTION_CHECKED',preview);
+   const execution=repo.buy({id,experiment,portfolio,market:input.market.id,event:input.market.group,method,frame:f.id,side:executionChoice.side,stake:executionStake,limit:executionLimit,probability:executionChoice.p,exposure:{cost:'0',domain:input.market.category,event:input.market.group,sources:[...new Set(input.observations.map(o=>o.source))],model:modelVersion,method},book:executionChoice.book,at:executionAt,event_end_at:input.market.event_end_at});
    if('fills' in execution&&execution.fills.length){repo.transition(id,experiment,portfolio,f.id,'EXECUTED',null,execution);outputs.push({portfolio,execution});}else end('INSUFFICIENT_LIQUIDITY');
   }catch(error){repo.transition(id,experiment,portfolio,f.id,'REJECTED',String(error).replace(/^Error: /,''),values);outputs.push({portfolio,error:String(error)});}
  }

@@ -1,0 +1,88 @@
+name: Phase 6 finite precompetition validation
+on:
+  workflow_dispatch:
+    inputs:
+      prepare:
+        description: Explicitly prepare the 48-hour SHADOW research campaign, never official MAIN
+        type: boolean
+        default: false
+  schedule:
+    - cron: '7,17,27,37,47,57 * * * *'
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: phase6-durable-state-writer
+  cancel-in-progress: false
+jobs:
+  validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      GH_TOKEN: ${{ github.token }}
+      COUNCIL_STATE_KEY: ${{ secrets.COUNCIL_STATE_KEY }}
+      AZURE_OPENAI_ENDPOINT: ${{ secrets.AZURE_OPENAI_ENDPOINT }}
+      AZURE_OPENAI_API_KEY: ${{ secrets.AZURE_OPENAI_API_KEY }}
+      COUNCIL_NTFY_TOPIC: ${{ secrets.COUNCIL_NTFY_TOPIC }}
+    steps:
+      - name: Gate finite campaign without starting or resetting anything
+        id: gate
+        env:
+          PREPARE: ${{ inputs.prepare && 'true' || 'false' }}
+        run: |
+          python - <<'PY'
+          import json, os, urllib.request
+          from datetime import datetime, timezone
+          if os.environ['PREPARE'] == 'true':
+              active = True
+          else:
+              url = 'https://raw.githubusercontent.com/arthurjanicaud/project-survival/refs/heads/phase6-state/data/phase6/state.json'
+              req = urllib.request.Request(url+'?at='+datetime.now(timezone.utc).isoformat())
+              with urllib.request.urlopen(req,timeout=30) as r: state=json.load(r)
+              c=state.get('campaign'); active=False
+              if c and state['experiment']['mode']=='RESEARCH':
+                  end=datetime.fromisoformat(c['campaign']['end_at'].replace('Z','+00:00')); now=datetime.now(timezone.utc)
+                  pending=sum(p.get('pending_settlements',0) for p in state['portfolios'])
+                  active=now<end or pending>0 and (now-end).total_seconds()<7*86400
+          with open(os.environ['GITHUB_OUTPUT'],'a') as out: out.write('active='+str(active).lower()+'\n')
+          print('Research campaign active:',active,'; official START: false')
+          PY
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.active == 'true'
+        with:
+          ref: codex/phase6-audit
+      - uses: actions/setup-node@v4
+        if: steps.gate.outputs.active == 'true'
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        if: steps.gate.outputs.active == 'true'
+        with:
+          python-version: '3.12'
+      - run: pip install httpx python-dotenv
+        if: steps.gate.outputs.active == 'true'
+      - run: npm ci
+        if: steps.gate.outputs.active == 'true'
+        working-directory: council
+      - name: Restore authenticated phase 6 database
+        if: steps.gate.outputs.active == 'true'
+        id: restored
+        working-directory: council
+        run: node --import tsx src/phase6/remote-cli.ts --command restore --db ../data/phase6/remote.sqlite --checkout ../data/phase6-checkout
+      - name: Execute one real-clock SHADOW validation slot
+        if: steps.restored.outcome == 'success'
+        env:
+          PREPARE: ${{ inputs.prepare && '--prepare' || '' }}
+        run: python -u -m operations.phase6_cloud_cycle --db data/phase6/remote.sqlite $PREPARE
+      - name: Publish even a partial cycle with its actual failure
+        if: always() && steps.restored.outcome == 'success'
+        id: published
+        working-directory: council
+        run: node --import tsx src/phase6/remote-cli.ts --command publish --db ../data/phase6/remote.sqlite --checkout ../data/phase6-checkout
+      - name: Restore uploaded bytes and reconcile independently
+        if: always() && steps.published.outcome == 'success'
+        working-directory: council
+        run: node --import tsx src/phase6/remote-cli.ts --command restore --db ../data/phase6/restored.sqlite --checkout ../data/phase6-checkout --prune
+      - name: Relay the finite research campaign
+        if: always() && steps.published.outcome == 'success'
+        run: python -m operations.phase6_relay
