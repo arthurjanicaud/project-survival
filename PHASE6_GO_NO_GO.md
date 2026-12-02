@@ -1,5 +1,9 @@
 # Phase 6 — décision de lancement
 
+## Avancement du 2 décembre 2026
+
+Le chemin MAIN prépare maintenant le choix d’un champion approuvé, la calibration et un lancement conditionné par certificat et autorisation explicite. La CLI de développement continue de refuser START. Les corrections de rotation des recherches, de priorité aux fonds en attente de règlement, de disponibilité immuable des résultats et de reprise des appels Azure incertains sont testées. La collecte réelle a abouti depuis GitHub sur cinq domaines, mais plusieurs dossiers restent non qualifiés, notamment en raison de refus HTTP 403 sur des routes sportives détaillées. Aucun modèle n’est APPROVED. Publication durable, arbitrages/amendements persistants, données complètes, TEST indépendant et endurance représentative restent à terminer.
+
 ## Mise à jour du développement — 1 décembre 2026
 
 État après implémentation initiale : **NO GO MAIN**, aucun START. OK local : six comptes isolés, moteur monétaire, garde de méthodes non approuvées, contrôles de risque et de fraîcheur, sauvegarde/restauration, tests de panne, dashboard connecté et essais Azure dans une base de validation. Budget tests approuvé : 300 EUR de crédits existants, confirmé par le propriétaire. BLOQUANTS : données complètes par domaine, intégration champion/calibration MAIN et comparateurs investis, réservations concurrentes, arbitrages/amendements persistants, publication/restore GitHub, vrai échantillon TEST, ablations après frais, endurance représentative 48–72 h, budget de la semaine et autorisation explicite. Aucun gain de fiabilité locale n'autorise à déclarer une capacité à battre le marché.

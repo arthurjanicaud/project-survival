@@ -1,5 +1,9 @@
 # Phase 6 — sources et qualification
 
+## Avancement du 2 décembre 2026
+
+Les accès généraux répondent depuis GitHub ; les routes détaillées sportives doivent être vérifiées séparément. La première collecte complète a enregistré 72 refus HTTP 403 ESPN. Le circuit a été corrigé pour ne plus répéter ces requêtes refusées. Aucune hypothèse de blocage géographique n’est présentée comme une cause établie et aucun contournement n’est mis en place. Le choix des marchés favorise les événements encore non explorés, leur diversité et la couverture documentaire ; il ne reprend plus systématiquement les deux premiers marchés du catalogue.
+
 ## Mise à jour du développement — 1 décembre 2026
 
 `schema.ts`, `data.ts`, `identity.ts`, `providers.ts` et `collector.ts` existent. Les récupérations récentes ne réécrivent pas la première disponibilité d'une version de résultat ; les datasets complets sont conservés par hash. Les identités ESPN football/basketball exigent une rencontre unique, des alias officiels exacts et un horaire à 15 minutes près ; pas de rapprochement flou. Les autres connecteurs restent partiels pour les features historiques ; aucun 50 % de remplacement. L'essai local du collecteur échoue sur Polymarket et enregistre INCOMPLETE_PROVIDER_CYCLE ; les cinq files n'ont pas abouti. Cela ne démontre ni un blocage géographique ni une disponibilité depuis GitHub.

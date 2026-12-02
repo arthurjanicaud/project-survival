@@ -1,5 +1,9 @@
 # Phase 6 — fiabilité : preuves et validations manquantes
 
+## Avancement du 2 décembre 2026
+
+La collecte complète GitHub a été exécutée dans le run 46733856043 : cinq domaines, dix dossiers, soixante états de décision, aucun portefeuille crédité et aucun appel Azure. Le refus UNSUPPORTED_CATEGORY a été corrigé en conservant la catégorie et le contexte du catalogue avant inspection. Les tests ajoutés vérifient la priorité des positions détenues sur les résultats hypothétiques, la stabilité de disponibilité après une nouvelle lecture du même règlement et le circuit sur HTTP 403. Les compteurs de cycles complets et de dossiers qualifiés sont désormais distincts.
+
 ## Mise à jour du développement — 1 décembre 2026
 
 Correctifs Python/Node : reprise bornée uniquement des GET, 401 non rejoué, reçu CHECKPOINTED lié au runner et exigé pour succès, drain avant terminaison, fermeture des bases même en échec précoce. Socket réellement interrompue et processus réels testés. Campagne supplémentaire : 500 SIGKILL Node autour des écritures d'achat/règlement, relus indépendamment en Python sans incohérence. Sauvegarde/restauration chiffrée, intégrité, doublons et effet des notifications vérifiés. Cela ne remplace pas un test représentatif 48–72 h. Le script d'endurance créé mesure uniquement une recherche publique non financée ; il ne certifie pas la charge financière/LLM et n'a pas exécuté ces 48 heures.
