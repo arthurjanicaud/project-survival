@@ -29,7 +29,7 @@ export async function collectResearch(repo:Phase6Repository,experiment:string,tr
  await runtime.process(async job=>{
   const deadline=e.end_at||new Date(Date.now()+162*3600000).toISOString();let raw:any[];
   try{raw=await markets.catalog(job.domain,deadline);}catch(error){repo.event(job.id+':discovery-error',experiment,'PROVIDER_ERROR',{domain:job.domain,code:String(error)});throw error;}
-  const available=raw.flatMap(r=>{try{const m=normalize(r,job.domain);return m.active&&Date.parse(m.event_end_at)>Date.now()&&Date.parse(m.event_end_at)<=Date.parse(deadline)?[m]:[];}catch{return [];}}).sort((a,b)=>Date.parse(a.event_end_at)-Date.parse(b.event_end_at));
+  const available=raw.flatMap(r=>{try{const m=normalize(r,job.domain),supportedHorizon=m.category==='weather'||!!m.start_at&&Date.parse(m.start_at)>Date.now();return m.active&&supportedHorizon&&Date.parse(m.event_end_at)>Date.now()&&Date.parse(m.event_end_at)<=Date.parse(deadline)?[m]:[];}catch{return [];}}).sort((a,b)=>Date.parse(a.event_end_at)-Date.parse(b.event_end_at));
   repo.event(job.id+':discovered',experiment,'DISCOVERY',{domain:job.domain,count:raw.length,eligible:available.length});
   // Bounded fresh market packets; the queue gives every domain its own turn.
   for(const candidate of researchSelection(available,id=>store.get<any>('research-seen:'+id)?.at||null)){

@@ -27,8 +27,8 @@ export async function publishRemote(repo:Phase6Repository,experiment:string,path
  const plain=snapshot(repo.db,path),encrypted=seal(plain,'phase6:'+experiment,key);if(encrypted.length>50*1024*1024)throw Error('REMOTE_CHECKPOINT_SIZE_BUDGET');
  // Test the actual encrypted payload before upload, not a separately generated sample.
  const base={version:1 as const,experiment,scope:'phase6:'+experiment,at:new Date().toISOString(),sha256:sha(encrypted),plain_sha256:sha(plain),bytes:encrypted.length};decodeRemote({...base,asset_id:1},encrypted,experiment,key);
- const releases=await github('/releases?per_page=100');let release=releases.find((r:any)=>r.tag_name==='phase6-state');
- if(!release)release=await github('/releases','POST',{tag_name:'phase6-state',name:'Phase 6 encrypted research state',body:'Authenticated encrypted state, isolated from phases 1–5. No official START.',prerelease:true});
+ const releases=await github('/releases?per_page=100');let release=releases.find((r:any)=>r.tag_name==='phase6-checkpoints');
+ if(!release)release=await github('/releases','POST',{tag_name:'phase6-checkpoints',name:'Phase 6 encrypted research state',body:'Authenticated encrypted state, isolated from phases 1–5. No official START.',prerelease:true});
  const asset=await github(release.upload_url.replace('{?name,label}','')+'?name=phase6-'+randomUUID()+'.enc','POST',undefined,encrypted),manifest=RemoteManifest.parse({...base,asset_id:asset.id});
  const destination=join(checkout,'data/phase6/state.json');mkdirSync(dirname(destination),{recursive:true});writeFileSync(destination,JSON.stringify(enrichSnapshot(repo,experiment)));writeFileSync(join(checkout,'phase6-manifest.json'),JSON.stringify(manifest));
  git(checkout,['add','data/phase6/state.json','phase6-manifest.json']);git(checkout,['commit','-m','Phase 6 durable research checkpoint [skip ci]']);git(checkout,['push','origin','HEAD:refs/heads/phase6-state']);return manifest;
