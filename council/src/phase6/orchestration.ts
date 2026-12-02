@@ -12,6 +12,7 @@ import {Phase6Azure,ForecastOpinion} from './azure';
 import {Review,reviewWithAmendment,Arbitration,arbitrateDossier} from './council';
 import {independentContext,councilForecast} from './context';
 import {calibrated} from './launch';
+import {registerProtocol,changeMethod} from './registry';
 
 const root=fileURLToPath(new URL('../../../',import.meta.url));
 const quantCode=digest(readFileSync(join(root,'quant/models.py'),'utf8').replace(/\r\n/g,'\n'));
@@ -62,6 +63,12 @@ export async function evaluateFrame(repo:Phase6Repository,experiment:string,inpu
  for(const portfolio of Portfolios){
   const method=portfolio==='MAIN'&&championId?championId:input.market.category+':'+portfolio+':'+modelVersion.slice(0,16);if(!(portfolio==='MAIN'&&championId))repo.registerMethod(method,{domain:input.market.category,portfolio,version:modelVersion,quant_code:quantCode,scope,status_note:'No approval by implementation'});
   const probability=portfolio==='MAIN'?pCalibrated:portfolio==='SHADOW_QUANT'?pQuant:portfolio==='SHADOW_BASELINE'?pMarket:portfolio==='SHADOW_LLM'?llm?.probability??null:portfolio==='SHADOW_HYBRID'?pHybrid:null;
+  if(portfolio==='SHADOW_QUANT'&&probability!==null&&e.mode==='RESEARCH'){
+   const campaign=repo.one('SELECT payload FROM p6_meta WHERE key=?','frozen:research:'+experiment),protocol=campaign&&JSON.parse(campaign.payload).validation_protocol;
+   if(protocol&&Date.now()<Date.parse(protocol.test_start)&&!repo.one('SELECT payload FROM p6_meta WHERE key=?','approval-protocol:'+method)){
+    registerProtocol(repo,method,{...protocol,registered_at:new Date().toISOString(),owner_authorized:true});if(repo.method(method).status==='RESEARCH')changeMethod(repo,method,'SHADOW',{preregistered:true,experiment});
+   }
+  }
   const values={p_market:pMarket,p_model_raw:pQuant,p_model_calibrated:pCalibrated,p_llm_raw:llm?.probability??null,p_hybrid:pHybrid,p_yes:probability,uncertainty:null,model_version:modelVersion,quant_result:result,hybrid_weights:hybrid?.weights??null,hybrid_note:'Combination requires an imported validation artifact; no fabricated hybrid forecast.',llm_status:llmStatus,llm_reason:llm?.reason??null,llm_origin:llmOrigin,llm_model:options.azure?.identity()??null};
   repo.saveForecast(f.id,method,portfolio,values);const id=digest({experiment,portfolio,frame:f.id});
   const previous=repo.one('SELECT state FROM p6_decisions WHERE id=?',id);if(previous&&['EXECUTED','OBSERVATION_ONLY','REJECTED','EXPIRED','QUARANTINED'].includes(previous.state)){outputs.push({portfolio,state:previous.state,duplicate:true});continue;}

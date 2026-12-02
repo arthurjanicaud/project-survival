@@ -15,7 +15,8 @@ export function prepareCampaign(repo:Phase6Repository,id:string,configuration:un
   const key='frozen:research:'+id,old=repo.one('SELECT payload FROM p6_meta WHERE key=?',key),e=repo.experiment(id);
   if(old){const previous=JSON.parse(old.payload);if(previous.configuration_hash!==digest(c))throw Error('IMMUTABLE_CAMPAIGN');return previous;}
   if(e.mode!=='RESEARCH'||e.status!=='READY'||e.started_at||repo.one('SELECT id FROM p6_ledger WHERE experiment=?',id))throw Error('EMPTY_RESEARCH_DATABASE_REQUIRED');
-  const first=new Date(Math.ceil(Date.parse(at)/600000)*600000).toISOString(),value={configuration:c,configuration_hash:digest(c),first_slot:first,created_at:at,end_at:new Date(Date.parse(first)+c.hours*3600000).toISOString(),fx,official_start:false};
+  const first=new Date(Math.ceil(Date.parse(at)/600000)*600000).toISOString(),value={configuration:c,configuration_hash:digest(c),first_slot:first,created_at:at,end_at:new Date(Date.parse(first)+c.hours*3600000).toISOString(),fx,official_start:false,
+   validation_protocol:{train_end:new Date(Date.parse(first)+12*3600000).toISOString(),validation_end:new Date(Date.parse(first)+24*3600000).toISOString(),test_start:new Date(Date.parse(first)+24*3600000).toISOString(),test_end:new Date(Date.parse(first)+c.hours*3600000).toISOString(),minimum_events:100,minimum_trades:10,minimum_net_return:0}};
   repo.run('INSERT INTO p6_meta VALUES(?,?)',key,JSON.stringify(value));
   repo.run("UPDATE p6_experiments SET status='RUNNING',started_at=?,end_at=?,fx=? WHERE id=?",first,value.end_at,rate.toFixed(),id);
   for(const p of Portfolios.filter(p=>p!=='MAIN'))repo.run('INSERT INTO p6_ledger VALUES(?,?,?,?,?,?,?)',id+':'+p+':initial',id,p,at,'INITIAL',D(e.policy.initial_eur).mul(rate).toFixed(),id);
