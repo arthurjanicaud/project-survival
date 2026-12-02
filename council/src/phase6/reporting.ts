@@ -4,8 +4,11 @@ import {Phase6Repository} from './repository';
 import {Portfolios,digest} from './schema';
 export function recordLabel(repo:Phase6Repository,market:string,version:string,payoutYes:string,evidence:any,at:string){
  if(!evidence?.final||evidence.market_id!==market||!/^https:\/\//.test(evidence.reference||'')||!Number.isFinite(Date.parse(evidence.available_at))||Date.parse(evidence.available_at)>Date.parse(at)||D(payoutYes).lt(0)||D(payoutYes).gt(1))throw Error('INVALID_OFFICIAL_LABEL');
- const old=repo.one('SELECT * FROM p6_labels WHERE market=? AND version=?',market,version);if(old){if(old.payout_yes!==payoutYes||digest(JSON.parse(old.evidence))!==digest(evidence))throw Error('RESOLUTION_VERSION_CONFLICT');return;}
+ const canonical=(e:any)=>{const {available_at,observed_at,...proof}=e;return proof;};
+ const old=repo.one('SELECT * FROM p6_labels WHERE market=? AND version=?',market,version);if(old){if(!D(old.payout_yes).eq(payoutYes)||digest(canonical(JSON.parse(old.evidence)))!==digest(canonical(evidence)))throw Error('RESOLUTION_VERSION_CONFLICT');return JSON.parse(old.evidence);}
+ if(repo.rows('SELECT payout_yes FROM p6_labels WHERE market=?',market).some(r=>!D(r.payout_yes).eq(payoutYes)))throw Error('OFFICIAL_RESOLUTION_CHANGED_REQUIRES_REVIEW');
  repo.run('INSERT INTO p6_labels VALUES(?,?,?,?,?)',market,version,evidence.available_at,payoutYes,JSON.stringify(evidence));
+ return evidence;
 }
 export function scores(rows:any[],field:string){
  const eligible=rows.filter(r=>typeof r[field]==='number'&&Number.isFinite(r[field])&&(r.y===0||r.y===1));

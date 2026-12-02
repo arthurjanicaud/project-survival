@@ -3,3 +3,4 @@ CREATE TRIGGER IF NOT EXISTS p6_frozen_no_delete BEFORE DELETE ON p6_meta WHEN O
 CREATE TRIGGER IF NOT EXISTS p6_fund_freeze BEFORE UPDATE ON p6_experiments
 WHEN OLD.started_at IS NOT NULL AND (NEW.started_at IS NOT OLD.started_at OR NEW.end_at IS NOT OLD.end_at OR NEW.fx IS NOT OLD.fx OR NEW.policy IS NOT OLD.policy OR NEW.policy_hash IS NOT OLD.policy_hash OR NEW.mode IS NOT OLD.mode)
 BEGIN SELECT RAISE(ABORT,'IMMUTABLE_RUNNING_EXPERIMENT'); END;
+CREATE INDEX IF NOT EXISTS p6_provider_day ON p6_provider_requests(provider,at);

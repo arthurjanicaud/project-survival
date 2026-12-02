@@ -32,6 +32,7 @@ export async function evaluateFrame(repo:Phase6Repository,experiment:string,inpu
  const contract=matchContract(input.market,input.entities,input.observations,input.contract,input.parameters,input.target);
  const historyHash=repo.putDataset(input.history,input.cutoff);
  const f=frame(input.cutoff,input.market,input.observations,input.market.group,input.entities,{history_hash:historyHash,quant_code:quantCode,parameters:input.parameters,target:input.target??null,contract:input.contract??null});repo.putFrame(f);
+ const finished=repo.rows("SELECT portfolio,state,code FROM p6_decisions WHERE experiment=? AND frame=? AND state IN ('EXECUTED','OBSERVATION_ONLY','REJECTED','EXPIRED','QUARANTINED')",experiment,f.id);if(finished.length===6)return {frame:f.id,quality:f.payload.quality,outputs:finished.map(p=>({...p,duplicate:true}))};
  const baselineBook=input.market.books.YES;
  const baselineAge=baselineBook?(Date.parse(input.cutoff)-Date.parse(baselineBook.observed_at))/1000:null;
  const pMarket=baselineBook?.asks[0]&&baselineBook?.bids[0]&&baselineAge!==null&&baselineAge>=0&&baselineAge<=e.policy.maximum_book_age_seconds&&D(baselineBook.bids[0].price).lte(baselineBook.asks[0].price)?D(baselineBook.asks[0].price).plus(baselineBook.bids[0].price).div(2).toNumber():null;
@@ -41,10 +42,12 @@ export async function evaluateFrame(repo:Phase6Repository,experiment:string,inpu
  if(result.probabilities&&input.target!==undefined)pQuant=result.probabilities[input.target]??null;
  let llm:any=null,llmStatus='AZURE_BUDGET_NOT_APPROVED',llmOrigin:any=null;
  if(options.azure&&contract.ok&&f.payload.quality.status==='VALIDATED'){
-  try{const packed=independentContext(input),cacheKey='llm-material:'+digest({material:packed.material,model:options.azure.identity()}),prior=repo.one('SELECT payload FROM p6_meta WHERE key=?',cacheKey);
-   if(prior){const stored=JSON.parse(prior.payload);llm=stored.value;llmOrigin={frame:stored.frame,at:stored.at};llmStatus=stored.frame===f.id?'MEASURED':'REUSED_UNCHANGED_FACTS';}
-   else{llm=await options.azure.ask(f.id,'SPECIALIST_FORECAST',packed.context,ForecastOpinion);if(llm.source_ids.some((id:string)=>!input.observations.some(o=>o.id===id)))throw Error('UNKNOWN_CITATION');llmStatus='MEASURED';llmOrigin={frame:f.id,at:input.cutoff};repo.run('INSERT INTO p6_meta VALUES(?,?)',cacheKey,JSON.stringify({value:llm,...llmOrigin}));}
-  }catch(error){llm=null;llmStatus=String(error).replace(/^Error: /,'');}
+  const packed=independentContext(input),cacheKey='llm-material:'+digest({material:packed.material,model:options.azure.identity()}),pending=JSON.stringify({status:'PENDING',owner:crypto.randomUUID(),frame:f.id,at:input.cutoff});let acquired=false;
+  try{
+   const prior=repo.atomic(()=>{const row=repo.one('SELECT payload FROM p6_meta WHERE key=?',cacheKey);if(row)return JSON.parse(row.payload);repo.run('INSERT INTO p6_meta VALUES(?,?)',cacheKey,pending);acquired=true;return null;});
+   if(prior){if(!prior.value)throw Error('AZURE_MATERIAL_RESPONSE_UNKNOWN');llm=prior.value;llmOrigin={frame:prior.frame,at:prior.at};llmStatus=prior.frame===f.id?'MEASURED':'REUSED_UNCHANGED_FACTS';}
+   else{llm=await options.azure.ask(f.id,'SPECIALIST_FORECAST',packed.context,ForecastOpinion);if(llm.source_ids.some((id:string)=>!input.observations.some(o=>o.id===id)))throw Error('UNKNOWN_CITATION');llmStatus='MEASURED';llmOrigin={frame:f.id,at:input.cutoff};repo.run('UPDATE p6_meta SET payload=? WHERE key=? AND payload=?',JSON.stringify({status:'SUCCESS',value:llm,...llmOrigin}),cacheKey,pending);}
+  }catch(error){llm=null;llmStatus=String(error).replace(/^Error: /,'');if(acquired){const call=repo.one("SELECT status FROM p6_calls WHERE frame=? AND actor='SPECIALIST_FORECAST' ORDER BY at DESC LIMIT 1",f.id);if(call){llmStatus='AZURE_MATERIAL_RESPONSE_UNKNOWN';repo.run('UPDATE p6_meta SET payload=? WHERE key=? AND payload=?',JSON.stringify({...JSON.parse(pending),status:'UNKNOWN'}),cacheKey,pending);}else repo.run('DELETE FROM p6_meta WHERE key=? AND payload=?',cacheKey,pending);}}
  }
  const hybridRow=repo.one("SELECT payload FROM p6_meta WHERE key=?",'validated-hybrid:'+input.market.category),hybrid=hybridRow?JSON.parse(hybridRow.payload):null;
  const pHybrid=hybrid?.status==='VALIDATED'&&pQuant!==null&&llm?.probability!==null&&llm?.probability!==undefined&&pMarket!==null&&Array.isArray(hybrid.weights)&&hybrid.weights.length===3&&hybrid.weights.every((w:number)=>Number.isFinite(w)&&w>=0)&&Math.abs(hybrid.weights.reduce((a:number,b:number)=>a+b,0)-1)<1e-10?hybrid.weights[0]*pMarket+hybrid.weights[1]*pQuant+hybrid.weights[2]*llm.probability:null;

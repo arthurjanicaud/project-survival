@@ -85,12 +85,15 @@ def council_phase(number):
 
 def probe_sources():
     import httpx
+    today = datetime.now(timezone.utc).strftime('%Y%m%d')
     urls = {
         'polymarket_gamma': 'https://gamma-api.polymarket.com/events?active=true&closed=false&limit=1',
         'noaa_awc': 'https://aviationweather.gov/api/data/metar?ids=EGLC&format=json&hours=2',
         'open_meteo': 'https://api.open-meteo.com/v1/forecast?latitude=51.5&longitude=0&daily=temperature_2m_max&timezone=Europe%2FLondon',
         'espn_nba': 'https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard',
+        'espn_nba_dated': 'https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates='+today,
         'espn_football': 'https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/scoreboard',
+        'espn_football_dated': 'https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/scoreboard?dates='+today,
         'espn_tennis': 'https://site.api.espn.com/apis/site/v2/sports/tennis/atp/scoreboard',
         'blast_dota': 'https://blast.tv/dota',
         'opendota': 'https://api.opendota.com/api/proMatches?limit=1',

@@ -14,6 +14,11 @@ import {liquidateValue} from '../src/phase6/valuation';
 import {notifyLater,deliverNotifications} from '../src/phase6/outbox';
 import {book} from './helpers';
 import {digest} from '../src/phase6/schema';
+import {recordLabel} from '../src/phase6/reporting';
+import {closeCalendar,startCertified} from '../src/phase6/launch';
+import {researchSelection,settlementSelection} from '../src/phase6/collector';
+import {market} from './helpers';
+import {providerTransport} from '../src/phase6/providers';
 const at='2026-12-01T10:00:00.000Z';
 const proposal={market:'m',side:'YES' as const,amount:'10',limit:'0.5',version:1,model_probability:.65};
 const opinion=(actor:string,vote:'FOR'|'AGAINST'|'ABSTAIN'='FOR')=>({actor,proposal_hash:digest(proposal),vote,reason:'Argument vérifiable et indépendant à partir du dossier.',fact_ids:[],material_objection:null,abstention_reason:vote==='ABSTAIN'?'Une donnée essentielle reste indisponible pour conclure.':null,reconsider_if:vote==='ABSTAIN'?'Après vérification de la donnée manquante.':null});
@@ -45,4 +50,19 @@ test('Liquidation uses executable bids and fees; missing depth stays unknown rat
 });
 test('Notification failure is isolated, deduplicated and never recursively enqueued',async()=>{
  const f=local();try{f.repo.initialize('research','RESEARCH');notifyLater(f.repo,'research','INCIDENT','error1','Incident de source.');notifyLater(f.repo,'research','INCIDENT','error1','Incident de source.');assert.equal(f.repo.rows('SELECT * FROM p6_outbox').length,1);const before=f.repo.rows('SELECT * FROM p6_ledger');const result=await deliverNotifications(f.repo,{topic:'fixture-topic-only'},async()=>{throw Error('NETWORK_LOSS');});assert.equal(result.delivered,0);assert.equal(f.repo.one('SELECT status FROM p6_outbox').status,'UNKNOWN');assert.equal(f.repo.rows('SELECT * FROM p6_outbox').length,1);assert.deepEqual(f.repo.rows('SELECT * FROM p6_ledger'),before);}finally{f.close();}
+});
+test('A later retrieval of the same official result cannot block an interrupted settlement or rewrite first availability',()=>{
+ const f=local();try{const evidence={final:true,market_id:'m',reference:'https://example.org/final',available_at:at,transaction_hash:'same-transaction'};recordLabel(f.repo,'m','v1','1',evidence,at);const restored=recordLabel(f.repo,'m','v1','1',{...evidence,available_at:'2026-12-01T10:01:00.000Z'},'2026-12-01T10:01:00.000Z');assert.equal(restored.available_at,at);assert.equal(f.repo.rows('SELECT * FROM p6_labels').length,1);assert.throws(()=>recordLabel(f.repo,'m','v2','0',evidence,at),/RESOLUTION_CHANGED/);}finally{f.close();}
+});
+test('Calendar closure leaves no manufactured settlement and frozen policies cannot change after seeding',()=>{
+ const f=local();try{assert.throws(()=>f.repo.run("UPDATE p6_experiments SET fx='2' WHERE id='services'"),/IMMUTABLE/);closeCalendar(f.repo,'services','2026-12-09T10:00:00.000Z');assert.equal(f.repo.experiment('services').status,'FINISHED');assert.equal(f.repo.rows("SELECT * FROM p6_ledger WHERE kind='SETTLEMENT'").length,0);assert.throws(()=>startCertified(f.repo,'services',{}, {phrase:'START services',certificate_hash:'x'}, {usd_per_eur:'1',reference_date:'2026-12-01',source:'fixture',method:'fixture'},'x',at));}finally{f.close();}
+});
+test('Research explores unseen distinct events before repeating the same first markets',()=>{
+ const m=market(),many=[{...m,id:'seen',group:'one'},{...m,id:'fresh-a',group:'two'},{...m,id:'fresh-duplicate',group:'two'},{...m,id:'fresh-b',group:'three'}];assert.deepEqual(researchSelection(many,id=>id==='seen'?at:null).map(m=>m.id),['fresh-a','fresh-b']);
+});
+test('A provider denial opens a bounded circuit rather than making dozens of forbidden queries',async()=>{
+ const f=local();try{let calls=0;const fetcher=providerTransport(f.repo,async()=>{calls++;return new Response('Forbidden',{status:403});});assert.equal((await fetcher('https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard')).status,403);await assert.rejects(()=>fetcher('https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates=20261201'),/CIRCUIT_OPEN/);assert.equal(calls,1);}finally{f.close();}
+});
+test('Held money is settled ahead of a large unbet backlog and already labelled markets leave the queue',()=>{
+ const rows=Array.from({length:600},(_,i)=>({...market(),id:String(i),event_end_at:'2026-01-01T10:00:00.000Z'}));const selected=settlementSelection(rows,new Set(['599']),new Set(['0','1','2']));assert.equal(selected[0].id,'599');assert.equal(selected.length,20);assert.ok(selected.every(m=>!['0','1','2'].includes(m.id)));
 });
