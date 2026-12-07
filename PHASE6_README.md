@@ -124,3 +124,7 @@ Les historiques sportifs sont collectés progressivement et conservés avec leur
 `predictive-proof` lit un JSON contenant method, train_end, validation_end, test_end et exige --output. Il utilise la base réelle, le Python quantitatif et les exécutions archivées ; une déclaration de score fournie par le modèle n’est pas acceptée. Le fichier contient le jeu et les raisons de non-éligibilité. `approve-proof` prend une référence {method, report_hash} et ne peut promouvoir qu’une preuve admissible. Ni cette commande ni la CLI de développement ne démarrent MAIN.
 
 Le budget officiel est enregistré dans `config/phase6-live-budget.json` : 100 EUR au total, 20 EUR/jour, exclusivement sur les crédits Azure existants. Il reste séparé des tests. Avant START, lire `PHASE6_GO_NO_GO.md` et présenter les preuves au propriétaire. Aucun test vert ne démontre à lui seul un avantage prédictif.
+
+## Source du dashboard local et public
+
+La vue phase 6 utilise par défaut le même état cloud sur localhost et sur le site public. Pour tester une base locale particulière, définir explicitement VITE_PHASE6_SNAPSHOT=/phase6/state.json dans frontend/.env. Le mode demo conserve exclusivement son fichier artificiel séparé. Une ancienne base locale ne doit pas masquer l’état de la campagne cloud.
