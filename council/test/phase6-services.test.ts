@@ -16,7 +16,7 @@ import {book} from './helpers';
 import {digest} from '../src/phase6/schema';
 import {recordLabel} from '../src/phase6/reporting';
 import {closeCalendar,startCertified} from '../src/phase6/launch';
-import {researchSelection,settlementSelection,incrementalHistory,sportsFrame,modelCompatible} from '../src/phase6/collector';
+import {researchSelection,settlementSelection,incrementalHistory,sportsFrame,modelCompatible,collectResearch,discoveryOpen,expireOldCollections} from '../src/phase6/collector';
 import {market} from './helpers';
 import {providerTransport,PublicDataStore} from '../src/phase6/providers';
 import {decodeRemote} from '../src/phase6/remote-state';
@@ -25,6 +25,7 @@ import {prepareCampaign,campaignReport} from '../src/phase6/campaign';
 import {evaluateFrame} from '../src/phase6/orchestration';
 import {councilForecast} from '../src/phase6/context';
 import {buildPredictiveProof} from '../src/phase6/proof';
+import {Markets} from '../src/markets';
 const at='2026-12-01T10:00:00.000Z';
 const proposal={market:'m',side:'YES' as const,amount:'10',limit:'0.5',version:1,model_probability:.65};
 const opinion=(actor:string,vote:'FOR'|'AGAINST'|'ABSTAIN'='FOR')=>({actor,amendment:null,proposal_hash:digest(proposal),vote,reason:'Argument vérifiable et indépendant à partir du dossier.',fact_ids:[],material_objection:null,abstention_reason:vote==='ABSTAIN'?'Une donnée essentielle reste indisponible pour conclure.':null,reconsider_if:vote==='ABSTAIN'?'Après vérification de la donnée manquante.':null});
@@ -145,5 +146,22 @@ test('Real Python proof computation refuses an empty reserved TEST and never pro
   const windows={train_end:iso(-24),validation_end:iso(-12),test_end:iso(48)};registerProtocol(f.repo,method,{...windows,registered_at:iso(0),test_start:iso(1),minimum_events:100,minimum_trades:10,minimum_net_return:0,owner_authorized:true});
   await assert.rejects(()=>buildPredictiveProof(f.repo,'research',method,{...windows,test_end:iso(47)},iso(49)),/UNRESERVED/);
   const proof=await buildPredictiveProof(f.repo,'research',method,windows,iso(49));assert.equal(proof.evidence.eligible,false);assert.equal(proof.evidence.certificate,null);assert.ok(proof.evidence.reasons.includes('INSUFFICIENT_INDEPENDENT_TEST_EVENTS'));assert.equal(proof.evidence.statistical.comparisons.quant_raw.model.events,0);assert.equal(f.repo.method(method).status,'RESEARCH');assert.equal(f.repo.cash('research','MAIN').toFixed(),'0');
+ }finally{f.close();}
+});
+
+test('A failing weather backlog cannot consume the four other domains or old slots',async()=>{
+ const f=local();try{const runtime=new Phase6Runtime(f.repo,'services'),slot=new Date().toISOString(),old='2026-01-01T10:00:00.000Z';
+  for(let i=0;i<20;i++){runtime.enqueue('weather','COLLECT',{},'old:'+i+':'+old,at);runtime.enqueue('weather','COLLECT',{},'weather:'+i+':'+slot,at);}
+  for(const domain of ['football','basketball','tennis','esport'])runtime.enqueue(domain,'COLLECT',{},domain+':'+slot,at);
+  const seen:string[]=[];await runtime.process(async job=>{assert.ok(job.id.endsWith(slot));seen.push(job.domain);if(job.domain==='weather')throw Error('PROVIDER_HTTP_422');},5,{onePerDomain:true,suffix:':'+slot});
+  assert.equal(new Set(seen).size,5);assert.equal(seen.filter(d=>d==='weather').length,1);expireOldCollections(f.repo,'services',slot);assert.equal(f.repo.one("SELECT COUNT(*) n FROM p6_jobs WHERE id LIKE 'old:%' AND status='EXPIRED'").n,20);
+ }finally{f.close();}
+});
+
+test('Selection cutoff and final closure require no new discovery, AI calls, credit or invented settlement',async()=>{
+ const f=local();try{const now=Date.now(),start=new Date(now-72*3600000).toISOString();f.repo.initialize('closed-research','RESEARCH');prepareCampaign(f.repo,'closed-research',{hours:48,code_hash:'a'.repeat(40),scope:'PRECOMPETITION_SHADOW',budget:{approved_by_owner:true,total_eur:'30',daily_eur:'15',deployment:'fixture',approved_at:start,credits_only:true,credit_coverage_verified:true}},{usd_per_eur:'1',reference_date:start.slice(0,10),source:'fixture',method:'fixture'},start);
+  const before=f.repo.rows('SELECT * FROM p6_ledger');let requests=0;const result=await collectResearch(f.repo,'closed-research',async()=>{requests++;throw Error('UNEXPECTED_NETWORK');});assert.equal(requests,0);assert.equal(result.complete,true);assert.equal(result.phase,'SETTLEMENT_ONLY');assert.equal(f.repo.experiment('closed-research').status,'FINISHED');assert.deepEqual(f.repo.rows('SELECT * FROM p6_ledger'),before);assert.equal(campaignReport(f.repo,'closed-research')!.expected,288);assert.equal(campaignReport(f.repo,'closed-research')!.finished,true);
+  const end=new Date(now+5*3600000).toISOString();assert.equal(discoveryOpen({status:'RUNNING',end_at:end,policy:{settlement_margin_hours:6}}),false);
+  const markets=new Markets({} as any,async()=>{requests++;throw Error('UNEXPECTED_NETWORK');});assert.deepEqual(await markets.catalog('weather',start),[]);await assert.rejects(()=>markets.catalog('weather','invalid'),/INVALID_DISCOVERY_DEADLINE/);assert.equal(requests,0);
  }finally{f.close();}
 });

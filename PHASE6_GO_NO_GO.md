@@ -1,5 +1,13 @@
 # Phase 6 â€” Ã©tat rÃ©el de prÃ©paration
 
+## Incident et corrections du 7 décembre 2026
+
+Le test historique reste NON VALIDÉ : dernier état du 4 décembre à 18:49:55 UTC, 164 créneaux complets sur 287 alors évaluables, 123 échecs. Deux paris SHADOW_QUANT perdants, environ -20 EUR ; aucun capital MAIN engagé. Les pertes, décisions et échecs ne sont ni remis à zéro ni réécrits.
+
+Défauts corrigés : la recherche de nouveaux marchés continuait après end_at moins la marge de six heures, envoyant notamment à Gamma une fenêtre temporelle inversée pour la météo ; une file de tâches en échec pouvait accaparer un cycle au détriment des autres domaines ; le dernier runner pouvait passer juste avant end_at et le relais s'arrêter sans publier FINISHED. La reprise reconnaît désormais un RUNNING non clôturé même après l'échéance. Une clôture n'invente aucun règlement et ne lance pas MAIN.
+
+Ces corrections n'annulent pas l'échec du test et ne valident pas les modèles. Le lancement officiel reste non effectué.
+
 Ã‰tat du 2 dÃ©cembre 2026 : **NO GO MAIN**. Aucun START officiel nâ€™a Ã©tÃ© exÃ©cutÃ©. Le code de recherche, les six comptes, le moteur financier, les agents Azure, le conseil et le dashboard sont reliÃ©s. Une mÃ©thode implÃ©mentÃ©e nâ€™est pas une mÃ©thode approuvÃ©e.
 
 ## VÃ©rifiÃ©

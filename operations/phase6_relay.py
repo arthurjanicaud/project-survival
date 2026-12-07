@@ -13,7 +13,10 @@ def active(state, at=None):
         return False
     end = datetime.fromisoformat(c['campaign']['end_at'].replace('Z', '+00:00'))
     pending = sum(p.get('pending_settlements', 0) for p in state.get('portfolios', []))
-    return now < end or pending > 0 and (now-end).total_seconds() < 7*86400
+    # An unfinalized campaign needs one closing run even if the last published
+    # snapshot was just before end_at and no financial position is still open.
+    needs_closure = state['experiment'].get('status') == 'RUNNING'
+    return now < end or needs_closure or pending > 0 and (now-end).total_seconds() < 7*86400
 
 
 def main():

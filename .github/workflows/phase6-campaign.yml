@@ -43,7 +43,8 @@ jobs:
               if c and state['experiment']['mode']=='RESEARCH':
                   end=datetime.fromisoformat(c['campaign']['end_at'].replace('Z','+00:00')); now=datetime.now(timezone.utc)
                   pending=sum(p.get('pending_settlements',0) for p in state['portfolios'])
-                  active=now<end or pending>0 and (now-end).total_seconds()<7*86400
+                  needs_closure=state['experiment'].get('status')=='RUNNING'
+                  active=now<end or needs_closure or pending>0 and (now-end).total_seconds()<7*86400
           with open(os.environ['GITHUB_OUTPUT'],'a') as out: out.write('active='+str(active).lower()+'\n')
           print('Research campaign active:',active,'; official START: false')
           PY

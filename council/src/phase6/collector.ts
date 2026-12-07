@@ -20,14 +20,23 @@ export function researchSelection(markets:Market[],lastSeen:(id:string)=>string|
 export function settlementSelection(markets:Market[],held:Set<string>,known:Set<string>,limit=20){
  return [...new Map(markets.filter(m=>Date.parse(m.event_end_at)<Date.now()&&(held.has(m.id)||!known.has(m.id))).map(m=>[m.id,m] as const)).values()].sort((a,b)=>Number(held.has(b.id))-Number(held.has(a.id))||Date.parse(a.event_end_at)-Date.parse(b.event_end_at)).slice(0,limit);
 }
+export function discoveryOpen(e:{status:string;end_at:string|null;policy:{settlement_margin_hours:number}},at=new Date().toISOString()){
+ if(!e.end_at)return e.status==='READY';
+ return e.status==='RUNNING'&&Date.parse(at)<Date.parse(e.end_at)-e.policy.settlement_margin_hours*3600000;
+}
+export function expireOldCollections(repo:Phase6Repository,experiment:string,slot:string){
+ return repo.run("UPDATE p6_jobs SET status='EXPIRED',lease_until=NULL WHERE experiment=? AND kind='COLLECT' AND substr(id,-24)<? AND (status IN ('READY','FAILED') OR status='RUNNING' AND lease_until<?)",experiment,slot,new Date().toISOString());
+}
 export async function collectResearch(repo:Phase6Repository,experiment:string,transport:typeof fetch=fetch,options:{azure?:Phase6Azure;council?:boolean}={}){
- const e=repo.experiment(experiment);if(e.mode==='FIXTURE')throw Error('REAL_COLLECTION_FORBIDS_FIXTURE_DATABASE');
+ if(repo.experiment(experiment).mode==='FIXTURE')throw Error('REAL_COLLECTION_FORBIDS_FIXTURE_DATABASE');
  closeCalendar(repo,experiment);
+ const e=repo.experiment(experiment),discover=discoveryOpen(e);
  const runtime=new Phase6Runtime(repo,experiment),store=new PublicDataStore(repo);store.set('runtime:backend','github-sqlite');const markets=new Markets(store as unknown as Repository,providerTransport(repo,transport));
  const slot=new Date(Math.floor(Date.now()/600000)*600000).toISOString();
- for(const domain of CATEGORIES)runtime.enqueue(domain,'COLLECT',{domain},experiment+':collect:'+domain+':'+slot);
+ expireOldCollections(repo,experiment,slot);
+ if(discover)for(const domain of CATEGORIES)runtime.enqueue(domain,'COLLECT',{domain},experiment+':collect:'+domain+':'+slot);
  const outcomes:any[]=[];
- await runtime.process(async job=>{
+ if(discover)await runtime.process(async job=>{
   const deadline=e.end_at?new Date(Date.parse(e.end_at)-e.policy.settlement_margin_hours*3600000).toISOString():new Date(Date.now()+162*3600000).toISOString();let raw:any[];
   try{raw=await markets.catalog(job.domain,deadline);}catch(error){repo.event(job.id+':discovery-error',experiment,'PROVIDER_ERROR',{domain:job.domain,code:String(error)});throw error;}
   const available=raw.flatMap(r=>{try{const m=normalize(r,job.domain),supportedHorizon=m.category==='weather'||!!m.start_at&&Date.parse(m.start_at)>Date.now();return m.active&&supportedHorizon&&Date.parse(m.event_end_at)>Date.now()&&Date.parse(m.event_end_at)<=Date.parse(deadline)?[m]:[];}catch{return [];}}).sort((a,b)=>Date.parse(a.event_end_at)-Date.parse(b.event_end_at));
@@ -45,7 +54,7 @@ export async function collectResearch(repo:Phase6Repository,experiment:string,tr
    const result=await evaluateFrame(repo,experiment,input,{...options,refreshMarket:async id=>{store.saveMarket(m);const fresh=await markets.inspect(id,true);fresh.group=m.group;fresh.event_title=m.event_title;fresh.url=m.url;return fresh;}});outcomes.push({domain:job.domain,market:m.id,quality:result.quality});
    store.set('research-seen:'+m.id,{at:input.cutoff,event:m.group,quality:result.quality});
   }
- },5);
+ },5,{onePerDomain:true,suffix:':'+slot});
  // Settlement is independent of new purchases and includes unbet forecast markets.
  const held=new Set(repo.rows("SELECT market FROM p6_positions WHERE experiment=? AND status='PENDING'",experiment).map(p=>p.market));
  const tracked=repo.rows('SELECT payload FROM p6_frames').map(r=>JSON.parse(r.payload).market),known=new Set<string>(repo.rows('SELECT DISTINCT market FROM p6_labels').map(r=>r.market));
@@ -55,7 +64,7 @@ export async function collectResearch(repo:Phase6Repository,experiment:string,tr
  }
  const failures=repo.rows("SELECT id,error FROM p6_jobs WHERE experiment=? AND id LIKE ? AND status!='COMPLETE'",experiment,experiment+':collect:%:'+slot);
  const books:Record<string,any>={};for(const row of repo.rows("SELECT payload FROM p6_meta WHERE key LIKE 'provider:market:%'")){const m=JSON.parse(row.payload);for(const b of Object.values(m.books||{}))books[(b as any).asset_id]=b;}markPortfolios(repo,experiment,books);
- closeCalendar(repo,experiment);return {slot,outcomes,complete:failures.length===0,failures};
+ closeCalendar(repo,experiment);return {slot,phase:discover?'DISCOVERY':'SETTLEMENT_ONLY',outcomes,complete:failures.length===0,failures};
 }
 export async function sportsFrame(markets:Markets,store:PublicDataStore,m:Market,original:Observation[]):Promise<FrameInput|null>{
  if(!modelCompatible(m)||!m.start_at||m.start_at<=new Date().toISOString())return null;

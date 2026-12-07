@@ -165,6 +165,10 @@ export class Markets {
   }
   async fx(){const r=await this.get('https://api.frankfurter.dev/v1/latest?base=EUR&symbols=USD',3600);if(!r.rates?.USD||D(r.rates.USD).lte(0)||(Date.now()-Date.parse(r.date))/86400000>5)throw Error('FX_UNAVAILABLE_OR_STALE');return {usd_per_eur:String(r.rates.USD),reference_date:r.date,source:'ECB reference via Frankfurter',method:'Frozen at explicit START; fictional 1 quote unit = 1 reference USD; no FX trading gain'};}
   async catalog(category:Category,deadline:string):Promise<any[]>{
+    if(!Number.isFinite(Date.parse(deadline)))throw Error('INVALID_DISCOVERY_DEADLINE');
+    // There is no eligible new event once the selection window has closed.
+    // Never send Gamma an inverted end_date_min / end_date_max interval.
+    if(Date.parse(deadline)<=Date.now())return [];
     const slugs:Record<Category,string[]>={weather:['weather','temperature'],football:['soccer'],basketball:['nba','basketball'],tennis:['tennis'],esport:['esports']};
     const ids=[];for(const slug of slugs[category]){try{const tag=await this.get(`${GAMMA}/tags/slug/${slug}`,86400);if(tag.id)ids.push(tag.id);}catch{/* Alternate tag or general discovery below. */}}
     const all:Record<string,any>={};let requests=0;
