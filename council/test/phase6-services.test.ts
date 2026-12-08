@@ -24,8 +24,10 @@ import {seal,sha,snapshot} from '../src/node/persistence';
 import {prepareCampaign,campaignReport} from '../src/phase6/campaign';
 import {evaluateFrame} from '../src/phase6/orchestration';
 import {councilForecast} from '../src/phase6/context';
-import {buildPredictiveProof} from '../src/phase6/proof';
+import {buildPredictiveProof,methodDataset} from '../src/phase6/proof';
 import {Markets} from '../src/markets';
+import {basketballWinnerScope} from '../src/phase6/market-scope';
+import {matchContract} from '../src/phase6/identity';
 const at='2026-12-01T10:00:00.000Z';
 const proposal={market:'m',side:'YES' as const,amount:'10',limit:'0.5',version:1,model_probability:.65};
 const opinion=(actor:string,vote:'FOR'|'AGAINST'|'ABSTAIN'='FOR')=>({actor,amendment:null,proposal_hash:digest(proposal),vote,reason:'Argument vérifiable et indépendant à partir du dossier.',fact_ids:[],material_objection:null,abstention_reason:vote==='ABSTAIN'?'Une donnée essentielle reste indisponible pour conclure.':null,reconsider_if:vote==='ABSTAIN'?'Après vérification de la donnée manquante.':null});
@@ -163,5 +165,30 @@ test('Selection cutoff and final closure require no new discovery, AI calls, cre
   const before=f.repo.rows('SELECT * FROM p6_ledger');let requests=0;const result=await collectResearch(f.repo,'closed-research',async()=>{requests++;throw Error('UNEXPECTED_NETWORK');});assert.equal(requests,0);assert.equal(result.complete,true);assert.equal(result.phase,'SETTLEMENT_ONLY');assert.equal(f.repo.experiment('closed-research').status,'FINISHED');assert.deepEqual(f.repo.rows('SELECT * FROM p6_ledger'),before);assert.equal(campaignReport(f.repo,'closed-research')!.expected,288);assert.equal(campaignReport(f.repo,'closed-research')!.finished,true);
   const end=new Date(now+5*3600000).toISOString();assert.equal(discoveryOpen({status:'RUNNING',end_at:end,policy:{settlement_margin_hours:6}}),false);
   const markets=new Markets({} as any,async()=>{requests++;throw Error('UNEXPECTED_NETWORK');});assert.deepEqual(await markets.catalog('weather',start),[]);await assert.rejects(()=>markets.catalog('weather','invalid'),/INVALID_DISCOVERY_DEADLINE/);assert.equal(requests,0);
+ }finally{f.close();}
+});
+
+test('A MATCH claim cannot apply full-game Elo to halftime or first-score rules',()=>{
+ const m={...market(),category:'basketball' as const,question:'Wizards vs. Heat',outcome_labels:{YES:'Wizards',NO:'Heat'},rules_complete:true,description:'The result is determined by the final score including any overtime periods.'},entities=['wizards','heat'];
+ const contract={market_id:m.id,event_id:m.group,yes_entity:'wizards',target:null,scope:'MATCH',evidence_ids:['rules'],station:null,timezone:null,local_day:null,unit:null},observations=[{id:'rules'}] as any;
+ assert.equal(basketballWinnerScope(m),true);assert.equal(matchContract(m,entities,observations,contract,{a:'wizards',b:'heat'}).ok,true);
+ for(const [question,description] of [
+  ['Wizards vs. Heat: 1H Moneyline','The market is determined by the score at halftime only.'],
+  ['Wizards vs. Heat: Team to Score First','The result is based on the first point of the game scored only.'],
+  ['Wizards vs. Heat: 1Q Moneyline','The final score in the first quarter.'],
+  ['Wizards vs. Heat','The result is determined by the score at halftime only.'],
+  ['Wizards vs. Heat','The result is determined by the first to score a point.'],
+ ]){const wrong={...m,question,description};assert.equal(basketballWinnerScope(wrong),false);assert.equal(matchContract(wrong,entities,observations,contract,{a:'wizards',b:'heat'}).code,'BASKETBALL_OUTCOME_SCOPE_MISMATCH');}
+});
+
+test('Validation excludes an early unsupported half-time forecast without deleting it or replacing the later full-game evidence',()=>{
+ const f=local();try{const method='nba-scope-audit',code='a'.repeat(64),entities=['wizards','heat'];f.repo.registerMethod(method,{portfolio:'SHADOW_QUANT',domain:'basketball',quant_code:code});
+  for(const [id,question,description,p,cutoff] of [
+   ['half','Wizards vs. Heat: 1H Moneyline','Score at halftime only.',.9,at],
+   ['full','Wizards vs. Heat','The result uses the final score including any overtime periods.',.4,'2026-12-01T10:01:00.000Z'],
+  ] as const){const m={...market(),id,category:'basketball' as const,question,description,rules_complete:true,outcome_labels:{YES:'Wizards',NO:'Heat'}},obs={id:'rules:'+id,source:'fixture',url:'https://example.org/rules',published_at:null,available_at:cutoff,fetched_at:cutoff,event_at:m.start_at!,event_id:m.group,entities,version:'1',quality:1,coverage:1,status:'VALIDATED' as const,values:{fixture:true},licence_reference:'fixture-only'},packet=frame(cutoff,m,[obs],m.group,entities,{quant_code:code});f.repo.putFrame(packet);f.repo.saveForecast(packet.id,method,'SHADOW_QUANT',{p_yes:p,p_market:.5,uncertainty:null,model_version:'1'});
+   recordLabel(f.repo,id,'1','0',{final:true,market_id:id,reference:'https://example.org/final',available_at:'2026-12-03T10:00:00.000Z'},'2026-12-03T10:00:00.000Z');
+  }
+  const data=methodDataset(f.repo,method);assert.equal(data.unsupported.length,1);assert.equal(data.unsupported[0].market_id,'half');assert.equal(data.rows.length,1);assert.equal(data.rows[0].market_id,'full');assert.equal(data.rows[0].p_model,.4);assert.equal(f.repo.rows('SELECT * FROM p6_forecasts WHERE method=?',method).length,2);
  }finally{f.close();}
 });

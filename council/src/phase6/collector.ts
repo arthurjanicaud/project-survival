@@ -10,9 +10,10 @@ import {digest,type Observation} from './schema';
 import {recordLabel} from './reporting';
 import {markPortfolios} from './valuation';
 import {closeCalendar} from './launch';
+import {basketballWinnerScope} from './market-scope';
 const key=(s:string)=>s.normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
 const leagues:Record<string,string>={nba:'basketball/nba',wnba:'basketball/wnba',epl:'soccer/eng.1',lal:'soccer/esp.1',bund:'soccer/ger.1',bun:'soccer/ger.1',lig1:'soccer/fra.1',ita:'soccer/ita.1',mls:'soccer/usa.1'};
-export function modelCompatible(m:Market){return ['football','basketball'].includes(m.category)&&!!leagues[m.url.split('/event/')[1]?.split('-')[0]]&&!!m.start_at&&!!m.rules_complete&&/vs\.?|win|gagne|beat|draw/i.test(m.question)&&!/handicap|spread|total|over|under|points|half|quarter|period|player/i.test(m.question)&&(m.category!=='football'||/90\s*(minutes|min)|regulation|full[ -]?time/i.test(m.description)&&!/including extra time|after extra time|to qualify|advance to/i.test(m.question+' '+m.description));}
+export function modelCompatible(m:Market){return ['football','basketball'].includes(m.category)&&!!leagues[m.url.split('/event/')[1]?.split('-')[0]]&&!!m.start_at&&!!m.rules_complete&&/vs\.?|win|gagne|beat|draw/i.test(m.question)&&!/handicap|spread|total|over|under|points|half|quarter|period|player/i.test(m.question)&&(m.category!=='basketball'||basketballWinnerScope(m))&&(m.category!=='football'||/90\s*(minutes|min)|regulation|full[ -]?time/i.test(m.description)&&!/including extra time|after extra time|to qualify|advance to/i.test(m.question+' '+m.description));}
 export function researchSelection(markets:Market[],lastSeen:(id:string)=>string|null,limit=2){
  const sorted=[...markets].sort((a,b)=>{const aSeen=lastSeen(a.id),bSeen=lastSeen(b.id);return Number(modelCompatible(b))-Number(modelCompatible(a))||Number(!!aSeen)-Number(!!bSeen)||(aSeen&&bSeen?Date.parse(aSeen)-Date.parse(bSeen):coveragePreference(b)-coveragePreference(a))||Date.parse(a.event_end_at)-Date.parse(b.event_end_at);}),events=new Set<string>(),selected:Market[]=[];
  for(const m of sorted){if(events.has(m.group))continue;events.add(m.group);selected.push(m);if(selected.length===limit)break;}return selected;

@@ -3,15 +3,18 @@ import {Phase6Repository} from './repository';
 import {digest} from './schema';
 import {computeQuant} from './orchestration';
 import {ValidationEvidence} from './registry';
+import {basketballWinnerScope} from './market-scope';
 
 /** Use every first forecast per event, including unbet events. Later forecasts
  * cannot retrospectively replace a poor first forecast in the reserved TEST. */
 export function methodDataset(repo:Phase6Repository,method:string,at=new Date().toISOString()){
  const m=repo.method(method);if(m.payload.portfolio!=='SHADOW_QUANT')throw Error('QUANT_PROOF_REQUIRES_QUANT_METHOD');
- const rows:any[]=[],pending:any[]=[],voids:any[]=[],seen=new Set<string>();
+ const rows:any[]=[],pending:any[]=[],voids:any[]=[],unsupported:any[]=[],seen=new Set<string>();
  for(const r of repo.rows('SELECT f.*,x.payload AS facts,x.cutoff FROM p6_forecasts f JOIN p6_frames x ON x.id=f.frame WHERE f.method=? ORDER BY x.cutoff,f.id',method)){
   const forecast=JSON.parse(r.payload),facts=JSON.parse(r.facts);if(r.hash!==digest(forecast)||facts.features.quant_code!==m.payload.quant_code)throw Error('PROOF_PROVENANCE_MISMATCH');
-  if(forecast.p_yes===null||forecast.p_market===null||seen.has(facts.event)||Date.parse(r.cutoff)>Date.parse(at))continue;
+  if(forecast.p_yes===null||forecast.p_market===null||Date.parse(r.cutoff)>Date.parse(at))continue;
+  if(facts.market.category==='basketball'&&!basketballWinnerScope(facts.market)){unsupported.push({frame:r.frame,market_id:facts.market.id,event_id:facts.event,at:r.cutoff,question:facts.market.question,reason:'BASKETBALL_OUTCOME_SCOPE_MISMATCH'});continue;}
+  if(seen.has(facts.event))continue;
   if(facts.quality.status!=='VALIDATED')throw Error('UNQUALIFIED_PROOF_FORECAST');seen.add(facts.event);
   const base={event_id:facts.event,market_id:facts.market.id,at:r.cutoff,p_model:forecast.p_yes,p_market:forecast.p_market,p_llm:forecast.p_llm_raw??null,frame:r.frame};
   const label=repo.one('SELECT * FROM p6_labels WHERE market=? AND available_at<=? ORDER BY available_at LIMIT 1',facts.market.id,at);
@@ -19,7 +22,7 @@ export function methodDataset(repo:Phase6Repository,method:string,at=new Date().
   if(!['0','1'].includes(D(label.payout_yes).toFixed())){voids.push({...base,payout:label.payout_yes});continue;}
   rows.push({...base,resolved_at:label.available_at,label_available_at:label.available_at,outcome:Number(label.payout_yes)});
  }
- return {historical_development_archives:false,method,quant_code:m.payload.quant_code,rows,pending,voids,as_of:at,selection:'First numeric forecast per event, chronological; all unbet events included; nonbinary settlements separately disclosed.'};
+ return {historical_development_archives:false,method,quant_code:m.payload.quant_code,rows,pending,voids,unsupported,as_of:at,selection:'First supported numeric forecast per event, chronological; all unbet events included; nonbinary settlements and unsupported contracts separately disclosed.'};
 }
 
 /** This creates evidence from immutable database facts and actual executions,
@@ -44,6 +47,7 @@ export async function buildPredictiveProof(repo:Phase6Repository,experiment:stri
  if(!improvement||selected.model.events<protocol.minimum_events)reasons.push('INSUFFICIENT_INDEPENDENT_TEST_EVENTS');
  if(!improvement||improvement.lower95<=0||selected.model.brier>=selected.market.brier||selected.model.log_loss>selected.market.log_loss)reasons.push('NO_DEMONSTRATED_PREDICTIVE_IMPROVEMENT');
  if(testPending.length||unsettled.length||missingBooks)reasons.push('INCOMPLETE_TEST_EVIDENCE');
+ if(dataset.unsupported.length)reasons.push('MODEL_APPLIED_TO_UNSUPPORTED_CONTRACT');
  if(positions.length<(protocol.minimum_trades||10)||pnl.div(e.policy.initial_eur).lt(protocol.minimum_net_return))reasons.push('INSUFFICIENT_NET_EXECUTION_EVIDENCE');
  let certificate:any=null;
  if(!reasons.length){certificate=ValidationEvidence.parse({partition:'TEST',independent_events:selected.model.events,...windows,dataset_hash:report.dataset_hash,code_hash:dataset.quant_code,model_brier:selected.model.brier,market_brier:selected.market.brier,model_log_loss:selected.model.log_loss,market_log_loss:selected.market.log_loss,improvement_lower95:improvement.lower95,improvement_upper95:improvement.upper95,net_return:pnl.div(e.policy.initial_eur).toNumber(),missing_books:missingBooks,event_purged:true,label_availability_checked:true,development_archives:false,report_hash:reportHash});}

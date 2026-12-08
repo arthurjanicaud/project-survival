@@ -1,4 +1,26 @@
-# Phase 6 â€” registre initial des mÃ©thodes candidates
+# Phase 6 — résultats de validation des modèles
+
+## Validation effectivement exécutée le 8 décembre 2026
+
+Neuf versions quantitatives ont été évaluées sur la base de recherche restaurée et authentifiée. **Aucune ne franchit les conditions de promotion.** Aucun appel Azure n'a été ajouté et le journal financier reste identique.
+
+| Domaine | Événements avec prévision numérique compatible | Résultats binaires connus | Verdict |
+|---|---:|---:|---|
+| Météo | 0 | 0 | Non validé |
+| Football | 0 | 0 | Non validé |
+| Basketball | 3 | 2 | Non validé |
+| Tennis | 0 | 0 | Non validé |
+| Esport | 0 | 0 | Non validé |
+
+Pour le basketball, les deux premiers pronostics de matchs résolus donnent un Brier diagnostique de 0.124690 contre 0.044125 pour le marché. Deux événements ne permettent aucune conclusion générale. La fenêtre TEST réservée contient **0 événement admissible sur les 100 exigés** : les premières prévisions sont antérieures à TEST et leurs labels n’étaient pas connus aux coupures d’apprentissage/validation. Les deux paris effectivement exécutés restent deux pertes historiques, non effacées.
+
+L’audit retrouve cinq prévisions NBA incompatibles avec le modèle de vainqueur du match : trois marchés de mi-temps et deux marchés de première équipe à marquer. Elles sont conservées mais exclues des preuves, et la version concernée est mise en quarantaine. Le contrat est maintenant vérifié à la collecte, à l’analyse et avant un achat fictif ; le correctif utilise une nouvelle version de périmètre, sans promotion automatique.
+
+Le football manque d’historique comparable suffisant par équipe. Les connecteurs ne fournissent pas encore les jeux stationnels/historiques par surface/rosters-patchs nécessaires aux modèles météo, tennis et esport : ce sont des candidats codés, pas des méthodes prédictives validées.
+
+La configuration réservait 24 heures à un TEST d’au moins 100 événements indépendants. Ce dimensionnement n’était pas justifié par la couverture réelle de la collecte. Les seuils de cet essai ne sont pas modifiés après les résultats. Une nouvelle validation doit être préenregistrée et alimentée par des sources complètes ; une réussite aux tests de calcul ne remplace pas ce travail.
+
+Preuve détaillée locale : output/phase6-model-validation-20261208/report.json. Commande reproductible : node --import tsx src/phase6/validate-models.ts --db CHEMIN_BASE_RECHERCHE --output rapport.json --quarantine-invalid (depuis council). Cette commande ne lance jamais MAIN.
 
 ## Registre et preuves — 2 décembre
 

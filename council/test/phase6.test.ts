@@ -11,6 +11,7 @@ import {book} from './helpers';
 import {evaluateFrame} from '../src/phase6/orchestration';
 import {Phase6Azure} from '../src/phase6/azure';
 import {market} from './helpers';
+import {changeMethod} from '../src/phase6/registry';
 const at='2026-12-01T10:00:00.000Z';
 function fixture(){const dir=mkdtempSync(join(tmpdir(),'survival-p6-')),repo=new Phase6Repository(join(dir,'state.sqlite'));repo.initialize('p6-test','FIXTURE');repo.seedFixture('p6-test','1.0939',at);return {repo,close:()=>{repo.close();rmSync(dir,{recursive:true});}};}
 function observation():Observation{return {id:'obs',source:'official',url:'https://example.org/fixture',published_at:at,available_at:at,fetched_at:at,event_at:'2026-12-02T10:00:00.000Z',event_id:'event',entities:['a','b'],version:'1',quality:1,coverage:1,status:'VALIDATED',values:{score_a:2,score_b:1},licence_reference:'fixture-only'};}
@@ -28,6 +29,10 @@ test('Observed asks, atomic fill, FX, one payment and six independent accounts r
 });
 test('An approved vote cannot bypass registry, frame, price or CASH protection',()=>{
  const {repo,close}=fixture();try{const input=order(repo);assert.throws(()=>repo.buy({...input,portfolio:'MAIN'}),/MODEL_UNVALIDATED/);assert.throws(()=>repo.buy({...input,portfolio:'SHADOW_CASH'}),/CASH_CANNOT_TRADE/);assert.throws(()=>repo.buy({...input,probability:.99}),/FORECAST_MISMATCH/);assert.throws(()=>repo.buy({...input,exposure:{...input.exposure,sources:['other']}}),/SOURCE_EXPOSURE/);assert.equal(repo.rows("SELECT * FROM p6_ledger WHERE kind='BUY'").length,0);}finally{close();}
+});
+
+test('A quarantined quantitative method cannot debit even a shadow wallet',()=>{
+ const {repo,close}=fixture();try{const input=order(repo),before=repo.cash('p6-test','SHADOW_QUANT').toFixed();changeMethod(repo,input.method,'QUARANTINED',{reason:'UNSUPPORTED_MARKET_SCOPE'});assert.throws(()=>repo.buy(input),/METHOD_QUARANTINED/);assert.equal(repo.cash('p6-test','SHADOW_QUANT').toFixed(),before);assert.equal(repo.rows("SELECT * FROM p6_ledger WHERE kind='BUY'").length,0);}finally{close();}
 });
 test('A source recovered after the decision and an ambiguous identity cannot enter its frame',()=>{
  assert.equal(qualify([{...observation(),fetched_at:'2026-12-01T11:00:00.000Z'}],'event',['a','b'],at).code,'NOT_AVAILABLE_AT_DECISION');assert.equal(qualify([observation()],'event',['a','c'],at).code,'ENTITY_MISMATCH');assert.equal(qualify([{...observation(),coverage:.5}],'event',['a','b'],at).code,'SOURCE_INSUFFICIENT');assert.equal(observation().values.score_a,2);

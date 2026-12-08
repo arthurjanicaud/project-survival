@@ -6,6 +6,10 @@ on:
         description: Explicitly create an empty RESEARCH database if no checkpoint exists
         type: boolean
         default: false
+      validate_models:
+        description: Evaluate archived models and quarantine incompatible contracts, without starting MAIN
+        type: boolean
+        default: false
   push:
     branches: [codex/phase6-audit]
     paths: [.github/workflows/phase6-service.yml, 'council/src/phase6/**']
@@ -38,6 +42,10 @@ jobs:
       - name: Collect and persist research without Azure or funding
         working-directory: council
         run: node --import tsx src/phase6/cli.ts --command collect --db ../data/phase6/remote.sqlite
+      - name: Validate actual archived models without changing the financial ledger
+        if: inputs.validate_models
+        working-directory: council
+        run: node --import tsx src/phase6/validate-models.ts --db ../data/phase6/remote.sqlite --output ../output/phase6-model-validation/report.json --quarantine-invalid
       - name: Publish durable checkpoint and public dashboard state
         if: always()
         working-directory: council

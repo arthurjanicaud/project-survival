@@ -13,6 +13,7 @@ import {Review,reviewWithAmendment,Arbitration,arbitrateDossier} from './council
 import {independentContext,councilForecast} from './context';
 import {calibrated} from './launch';
 import {registerProtocol,changeMethod} from './registry';
+import {BASKETBALL_SCOPE_VERSION} from './market-scope';
 
 const root=fileURLToPath(new URL('../../../',import.meta.url));
 const quantCode=digest(readFileSync(join(root,'quant/models.py'),'utf8').replace(/\r\n/g,'\n'));
@@ -53,7 +54,7 @@ export async function evaluateFrame(repo:Phase6Repository,experiment:string,inpu
  }
  const hybridRow=repo.one("SELECT payload FROM p6_meta WHERE key=?",'validated-hybrid:'+input.market.category),hybrid=hybridRow?JSON.parse(hybridRow.payload):null;
  const pHybrid=hybrid?.status==='VALIDATED'&&pQuant!==null&&llm?.probability!==null&&llm?.probability!==undefined&&pMarket!==null&&Array.isArray(hybrid.weights)&&hybrid.weights.length===3&&hybrid.weights.every((w:number)=>Number.isFinite(w)&&w>=0)&&Math.abs(hybrid.weights.reduce((a:number,b:number)=>a+b,0)-1)<1e-10?hybrid.weights[0]*pMarket+hybrid.weights[1]*pQuant+hybrid.weights[2]*llm.probability:null;
- const scope=Object.fromEntries(['competition','surface','best_of','game_version','model'].filter(k=>input.parameters[k]!==undefined).map(k=>[k,input.parameters[k]]));
+ const scope={...Object.fromEntries(['competition','surface','best_of','game_version','model'].filter(k=>input.parameters[k]!==undefined).map(k=>[k,input.parameters[k]])),...(input.market.category==='basketball'?{market_contract_version:BASKETBALL_SCOPE_VERSION}:{})};
  const modelVersion=digest({domain:input.market.category,quant_code:quantCode,scope});
  const championRow=repo.one('SELECT payload FROM p6_meta WHERE key=?','frozen:champions:'+experiment),championId=championRow?JSON.parse(championRow.payload)[input.market.category]:null;
  const champion=championId?repo.method(championId):null;

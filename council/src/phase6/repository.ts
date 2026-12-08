@@ -6,6 +6,7 @@ import type {Book} from '../domain';
 import {Portfolios,Policy,CANDIDATE_POLICY,digest,type Portfolio,type State} from './schema';
 import {riskCheck,type Exposure} from './risk';
 import {qualify} from './data';
+import {basketballWinnerScope} from './market-scope';
 
 export class Phase6Repository {
  readonly db:DatabaseSync;
@@ -56,11 +57,12 @@ export class Phase6Repository {
    const e=this.experiment(input.experiment);if(e.status!=='RUNNING')throw Error('NOT_RUNNING');if(!Number.isFinite(Date.parse(input.at))||!Number.isFinite(Date.parse(input.event_end_at))||Date.parse(input.at)<Date.parse(e.started_at)||Date.parse(input.at)>=Date.parse(e.end_at)||Date.parse(input.event_end_at)>Date.parse(e.end_at)-e.policy.settlement_margin_hours*3600000||Date.parse(input.event_end_at)<=Date.parse(input.at))throw Error('OUTSIDE_WINDOW');
    if(input.portfolio==='SHADOW_CASH')throw Error('CASH_CANNOT_TRADE');
    if(input.portfolio==='MAIN'&&e.mode==='RESEARCH')throw Error('MAIN_RESEARCH_FORBIDDEN');
-   const method=this.method(input.method);if(input.portfolio==='MAIN'&&(method.status!=='APPROVED'||!method.payload.validation_certificate))throw Error('MODEL_UNVALIDATED');
+   const method=this.method(input.method);if(['QUARANTINED','DISABLED','DEGRADED'].includes(method.status))throw Error('METHOD_'+method.status);if(input.portfolio==='MAIN'&&(method.status!=='APPROVED'||!method.payload.validation_certificate))throw Error('MODEL_UNVALIDATED');
    if(!Number.isFinite(input.probability)||input.probability<0||input.probability>1)throw Error('UNKNOWN_PROBABILITY');
    const frame=this.one('SELECT * FROM p6_frames WHERE id=?',input.frame);if(!frame||Date.parse(frame.cutoff)>Date.parse(input.at))throw Error('INVALID_FRAME');
    if(Date.parse(input.at)-Date.parse(frame.cutoff)>e.policy.maximum_book_age_seconds*1000)throw Error('STALE_PROPOSAL');
    const facts=JSON.parse(frame.payload);if(facts.event!==input.event||facts.market.id!==input.market||input.exposure.event!==input.event||input.exposure.domain!==facts.market.category||input.exposure.method!==input.method)throw Error('ENTITY_MISMATCH');
+   if(e.mode!=='FIXTURE'&&facts.market.category==='basketball'&&!basketballWinnerScope(facts.market))throw Error('BASKETBALL_OUTCOME_SCOPE_MISMATCH');
    if(facts.market.active===false||facts.market.resolved===true)throw Error('MARKET_ALREADY_DECIDED');
    if(facts.market.assets&&facts.market.assets[input.side]!==input.book.asset_id)throw Error('ORDERBOOK_ASSET_MISMATCH');
    if(facts.market.event_end_at&&facts.market.event_end_at!==input.event_end_at)throw Error('TIMING_MISMATCH');

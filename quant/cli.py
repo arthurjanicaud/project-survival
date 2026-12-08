@@ -5,6 +5,9 @@ from . import models
 
 
 def compute(request):
+    if request.get('task') == 'paired_scores':
+        from .validation import paired
+        return paired(request['rows'])
     if request.get('task') == 'validation':
         from .experiment import evaluate
         return evaluate(request['dataset'], request['train_end'], request['validation_end'], request['test_end'])
