@@ -11,6 +11,8 @@ import {book} from './helpers';
 import {evaluateFrame} from '../src/phase6/orchestration';
 import {Phase6Azure} from '../src/phase6/azure';
 import {market} from './helpers';
+import {startExperimental} from '../src/phase6/launch';
+import {reconcile} from '../src/phase6/reporting';
 import {changeMethod} from '../src/phase6/registry';
 const at='2026-12-01T10:00:00.000Z';
 function fixture(){const dir=mkdtempSync(join(tmpdir(),'survival-p6-')),repo=new Phase6Repository(join(dir,'state.sqlite'));repo.initialize('p6-test','FIXTURE');repo.seedFixture('p6-test','1.0939',at);return {repo,close:()=>{repo.close();rmSync(dir,{recursive:true});}};}
@@ -68,5 +70,39 @@ test('Azure forecast cache survives a repeated cycle and a timestamp-only refres
   await evaluateFrame(repo,'p6-test',input,{azure});await evaluateFrame(repo,'p6-test',input,{azure});
   const later='2026-12-01T10:00:30.000Z';await evaluateFrame(repo,'p6-test',{...input,cutoff:later,observations:[{...observation(),id:'obs2',fetched_at:later,available_at:later}],contract:{...contract,evidence_ids:['obs2']}},{azure});
   assert.equal(calls,1);assert.equal(repo.rows('SELECT * FROM p6_usage').length,1);assert.equal(repo.rows('SELECT * FROM p6_datasets').length,1);assert.equal(repo.rows('SELECT * FROM p6_forecasts').length,12);assert.equal(repo.cash('p6-test','MAIN').toFixed(),'1093.9');
+ }finally{close();}
+});
+
+
+test('Explicit experimental START funds six independent LIVE accounts once for 168h without approving models',()=>{
+ const {repo,close}=fixture();try{
+  const id='experimental-week',budget={approved_by_owner:true,total_eur:'100',daily_eur:'20',scope:'LIVE_EXPERIMENT',credits_only:true,credit_coverage_verified:true,deployment:'fixture',approved_at:at},fx={usd_per_eur:'1.0939',reference_date:'2026-12-01',source:'fixture reference',method:'frozen reference'},owner={phrase:'START EXPERIMENTAL '+id,source:'Explicit test authorization'};
+  repo.initialize(id,'LIVE');repo.registerMethod('still-research',{domain:'football'});
+  assert.throws(()=>startExperimental(repo,id,{...owner,phrase:'START'},budget,fx,'a'.repeat(40),at),/EXPLICIT_OWNER/);
+  assert.throws(()=>startExperimental(repo,id,owner,{...budget,total_eur:'300'},fx,'a'.repeat(40),at),/BUDGET/);
+  assert.equal(repo.cash(id,'MAIN').toFixed(),'0');
+  startExperimental(repo,id,owner,budget,fx,'a'.repeat(40),at);
+  assert.equal(startExperimental(repo,id,owner,budget,fx,'a'.repeat(40),at).duplicate,true);
+  const state=repo.snapshot(id);assert.equal(state.experiment.status,'RUNNING');assert.equal(Date.parse(state.experiment.end_at)-Date.parse(at),168*3600000);
+  assert.equal(state.go_no_go.main,true);assert.equal(state.go_no_go.experimental,true);assert.equal(state.go_no_go.predictive_validated,false);
+  assert.equal(repo.method('still-research').status,'RESEARCH');assert.equal(repo.one("SELECT * FROM p6_meta WHERE key LIKE 'frozen:go:%'"),undefined);
+  assert.equal(repo.rows("SELECT * FROM p6_ledger WHERE experiment=?",id).length,6);assert.ok(state.portfolios.every(p=>p.cash_eur==='1000'));
+  assert.equal(repo.experiment(id).policy.weekly_loss,'100');assert.equal(repo.experiment(id).policy.settlement_margin_hours,6);assert.equal(reconcile(repo,id).ok,true);
+  assert.throws(()=>repo.run("UPDATE p6_meta SET payload='{}' WHERE key=?",'frozen:experimental-launch:'+id),/IMMUTABLE/);
+ }finally{close();}
+});
+
+test('Experimental MAIN executes through Python and five independent votes without approving its model',async()=>{
+ const {repo,close}=fixture();try{
+  const id='experimental-pipeline',now=new Date().toISOString(),later=new Date(Date.now()+86400000).toISOString(),budget={approved_by_owner:true,total_eur:'100',daily_eur:'20',scope:'LIVE_EXPERIMENT',credits_only:true,credit_coverage_verified:true,deployment:'fixture',approved_at:now};
+  repo.initialize(id,'LIVE');startExperimental(repo,id,{phrase:'START EXPERIMENTAL '+id,source:'Explicit test authorization'},budget,{usd_per_eur:'1',reference_date:now.slice(0,10),source:'fixture reference',method:'frozen reference'},'a'.repeat(40),now);
+  const obs={...observation(),available_at:now,fetched_at:now,published_at:now,event_at:later};
+  const history=Array.from({length:40},(_,i)=>({event_id:String(i),event_at:new Date(Date.UTC(2026,0,i+1)).toISOString(),available_at:new Date(Date.UTC(2026,0,i+1,2)).toISOString(),domain:'football',competition:'fixture-league',home:'a',away:'b',home_goals:2,away_goals:0,scope:'90_MINUTES'}));
+  const m={...market(),id:'pipeline-experimental',group:'event',books:{YES:{...book(),observed_at:now},NO:{...book(),asset_id:'tokenNO',observed_at:now}},event_end_at:later};
+  const input={cutoff:now,market:m,observations:[obs],entities:['a','b'],history,parameters:{home:'a',away:'b',competition:'fixture-league'},target:'HOME' as const,contract:{market_id:m.id,event_id:'event',yes_entity:'a',target:'HOME',scope:'90_MINUTES',evidence_ids:['obs'],station:null,timezone:null,local_day:null,unit:null}};
+  let votes=0;const azure={identity:()=>({deployment:'fixture',prompt_version:'fixture'}),ask:async(_frame:string,actor:string,context:any)=>{if(actor==='SPECIALIST_FORECAST')return {probability:null,reason:'Test indépendant sans prévision IA.',source_ids:['obs'],missing:[]};votes++;return {proposal_hash:context.proposal_hash,vote:'FOR',reason:'Données artificielles vérifiées pour cet essai de bout en bout.',fact_ids:['obs'],material_objection:null,abstention_reason:null,reconsider_if:null,amendment:null};}} as unknown as Phase6Azure;
+  const options={azure,council:true,refreshMarket:async()=>({...m,books:{YES:{...m.books.YES,observed_at:new Date().toISOString()},NO:{...m.books.NO,observed_at:new Date().toISOString()}}})};
+  await evaluateFrame(repo,id,input,options);await evaluateFrame(repo,id,input,options);
+  assert.equal(votes,5);const position=repo.one("SELECT method FROM p6_positions WHERE experiment=? AND portfolio='MAIN'",id);assert.ok(position);assert.equal(repo.cash(id,'MAIN').toFixed(),'990');assert.equal(repo.method(position.method).status,'RESEARCH');assert.equal(reconcile(repo,id).ok,true);
  }finally{close();}
 });

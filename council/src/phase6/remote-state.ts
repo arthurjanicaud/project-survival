@@ -32,9 +32,19 @@ export async function publishRemote(repo:Phase6Repository,experiment:string,path
   try{release=await github('/releases','POST',{tag_name:'phase6-checkpoints',name:'Phase 6 encrypted research state',body:'Authenticated encrypted state, isolated from phases 1–5. No official START.',prerelease:true});}
   catch(error){if(!String(error).includes('HTTP_422'))throw error;release=await findRelease();}
  }
- const asset=await github(release.upload_url.replace('{?name,label}','')+'?name=phase6-'+randomUUID()+'.enc','POST',undefined,encrypted),manifest=RemoteManifest.parse({...base,asset_id:asset.id});
+ const asset=await github(release.upload_url.replace('{?name,label}','')+'?name=phase6-'+(repo.experiment(experiment).mode==='LIVE'?'live-':'')+randomUUID()+'.enc','POST',undefined,encrypted),manifest=RemoteManifest.parse({...base,asset_id:asset.id});
+ const previousPath=join(checkout,'phase6-manifest.json');
+ if(existsSync(previousPath)){
+  const previous=JSON.parse(readFileSync(previousPath,'utf8'));
+  if(previous.experiment!==experiment){
+   if(previous.experiment!=='survival-006-research'||experiment!=='survival-006-live')throw Error('UNEXPECTED_ARCHIVE_TRANSITION');
+   const archive=join(checkout,'data/phase6/archive',previous.experiment);mkdirSync(archive,{recursive:true});
+   writeFileSync(join(archive,'manifest.json'),JSON.stringify(previous));
+   writeFileSync(join(archive,'state.json'),readFileSync(join(checkout,'data/phase6/state.json')));
+  }
+ }
  const destination=join(checkout,'data/phase6/state.json');mkdirSync(dirname(destination),{recursive:true});writeFileSync(destination,JSON.stringify(enrichSnapshot(repo,experiment)));writeFileSync(join(checkout,'phase6-manifest.json'),JSON.stringify(manifest));
- git(checkout,['add','data/phase6/state.json','phase6-manifest.json']);git(checkout,['commit','-m','Phase 6 durable research checkpoint [skip ci]']);git(checkout,['push','origin','HEAD:refs/heads/phase6-state']);return manifest;
+ git(checkout,['add','data/phase6','phase6-manifest.json']);git(checkout,['commit','-m','Phase 6 durable research checkpoint [skip ci]']);git(checkout,['push','origin','HEAD:refs/heads/phase6-state']);return manifest;
 }
 
 /** Called only after downloading and validating the newly uploaded checkpoint.
@@ -42,7 +52,8 @@ export async function publishRemote(repo:Phase6Repository,experiment:string,path
 export async function pruneRemote(verified:Manifest){
  const release=await github('/releases/tags/phase6-checkpoints?at='+Date.now());const assets:any[]=[];
  for(let page=1;page<=10;page++){const batch=await github('/releases/'+release.id+'/assets?per_page=100&page='+page+'&at='+Date.now());assets.push(...batch);if(batch.length<100)break;}
- const backups=assets.filter(a=>/^phase6-[a-f0-9-]+\.enc$/.test(a.name)).sort((a,b)=>b.id-a.id),keep=new Set<number>([verified.asset_id,...backups.slice(0,4).map(a=>a.id)]),days=new Set<string>();
+ const pattern=verified.experiment==='survival-006-live'?/^phase6-live-[a-f0-9-]+\.enc$/:/^phase6-[a-f0-9-]+\.enc$/;
+ const backups=assets.filter(a=>pattern.test(a.name)).sort((a,b)=>b.id-a.id),keep=new Set<number>([verified.asset_id,...backups.slice(0,4).map(a=>a.id)]),days=new Set<string>();
  for(const a of backups){const day=a.created_at?.slice(0,10);if(day&&!days.has(day)&&Date.now()-Date.parse(a.created_at)<7*86400000){days.add(day);keep.add(a.id);}}
  let removed=0;for(const old of backups)if(!keep.has(old.id)){await github('/releases/assets/'+old.id,'DELETE');removed++;}return {retained:backups.length-removed,removed};
 }

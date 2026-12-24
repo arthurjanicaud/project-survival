@@ -10,9 +10,6 @@ on:
         description: Evaluate archived models and quarantine incompatible contracts, without starting MAIN
         type: boolean
         default: false
-  push:
-    branches: [codex/phase6-audit]
-    paths: [.github/workflows/phase6-service.yml, 'council/src/phase6/**']
 permissions:
   contents: write
 concurrency:

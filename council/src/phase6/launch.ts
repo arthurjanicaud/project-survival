@@ -4,6 +4,26 @@ import {Phase6Repository} from './repository';
 import {Portfolios,digest} from './schema';
 import {reconcile} from './reporting';
 const Hash=z.string().regex(/^[a-f0-9]{64}$/);
+/** Explicit paper-only launch. This never approves a model or creates a GO certificate. */
+export function startExperimental(repo:Phase6Repository,id:string,owner:{phrase:string;source:string},budget:any,fx:{usd_per_eur:string;reference_date:string;source:string;method:string},codeHash:string,at=new Date().toISOString()){
+ return repo.atomic(()=>{
+  const e=repo.experiment(id),key='frozen:experimental-launch:'+id,prior=repo.one('SELECT payload FROM p6_meta WHERE key=?',key);
+  if(owner.phrase!=='START EXPERIMENTAL '+id||!owner.source.trim())throw Error('EXPLICIT_OWNER_START_REQUIRED');
+  if(e.mode!=='LIVE')throw Error('OFFICIAL_LIVE_DATABASE_REQUIRED');
+  if(e.started_at){if(!prior)throw Error('OTHER_LAUNCH_ALREADY_EXISTS');return {duplicate:true,started_at:e.started_at,end_at:e.end_at};}
+  if(e.status!=='READY'||repo.one('SELECT id FROM p6_ledger WHERE experiment=?',id))throw Error('FUND_NOT_EMPTY');
+  if(budget.scope!=='LIVE_EXPERIMENT'||!budget.approved_by_owner||!budget.credits_only||!budget.credit_coverage_verified||budget.total_eur!=='100'||budget.daily_eur!=='20')throw Error('OFFICIAL_BUDGET_NOT_APPROVED');
+  const rate=D(fx.usd_per_eur),age=Date.parse(at)-Date.parse(fx.reference_date);if(!rate.isFinite()||rate.lte(0)||!Number.isFinite(age)||age<0||age>5*86400000||!fx.source||!fx.method)throw Error('FX_UNAVAILABLE_OR_STALE');
+  const existingBudget=repo.one("SELECT payload FROM p6_meta WHERE key='azure-budget'");if(existingBudget&&digest(JSON.parse(existingBudget.payload))!==digest(budget))throw Error('IMMUTABLE_AZURE_BUDGET');
+  repo.run('INSERT OR IGNORE INTO p6_meta VALUES(?,?)','azure-budget',JSON.stringify(budget));
+  const end_at=new Date(Date.parse(at)+168*3600000).toISOString();
+  repo.run('INSERT INTO p6_meta VALUES(?,?)',key,JSON.stringify({kind:'EXPERIMENTAL',paper_only:true,predictive_validation:false,owner,at,code_hash:codeHash,policy_hash:e.policy_hash,budget_hash:digest(budget),fx,prior_research:'survival-006-research',method_policy:'Raw quantitative candidates with verified source/contract, independent council and unchanged risk limits; no predictive certification.'}));
+  repo.run("UPDATE p6_experiments SET status='RUNNING',started_at=?,end_at=?,fx=? WHERE id=?",at,end_at,rate.toFixed(),id);
+  for(const p of Portfolios)repo.run('INSERT INTO p6_ledger VALUES(?,?,?,?,?,?,?)',id+':'+p+':initial',id,p,at,'INITIAL',D(e.policy.initial_eur).mul(rate).toFixed(),id);
+  repo.event(id+':start',id,'START',{experimental:true,predictive_validation:false,portfolios:Portfolios,initial_eur:'1000',official:'MAIN',end_at},at);
+  return {started_at:at,end_at,experimental:true};
+ });
+}
 export const GoCertificate=z.object({
  experiment:z.string(),code_hash:Hash,policy_hash:Hash,created_at:z.iso.datetime(),
  financial_tests:z.literal(true),backup_restore:z.literal(true),temporal_leakage_tests:z.literal(true),dashboard_connected:z.literal(true),

@@ -14,14 +14,23 @@ import type {Repository} from '../repository';
 import {PublicDataStore,providerTransport} from './providers';
 import {notifyLater,deliverNotifications} from './outbox';
 import {buildPredictiveProof,methodDataset} from './proof';
+import {startExperimental} from './launch';
+import {execFileSync} from 'node:child_process';
 import {registerProtocol,changeMethod} from './registry';
 export async function main(){
  const {values}=parseArgs({options:{command:{type:'string',default:'status'},db:{type:'string'},experiment:{type:'string',default:'survival-006-research'},input:{type:'string'},output:{type:'string'},budget:{type:'string'},council:{type:'boolean',default:false},fixture:{type:'boolean',default:false}}});
  if(!values.db)throw Error('EXPLICIT_PHASE6_DATABASE_REQUIRED');
- if(!['initialize','prepare-validation','register-protocol','predictive-proof','approve-proof','evaluate','collect','verify','backup','restore','status'].includes(values.command!))throw Error('NO_START_COMMAND_IN_DEVELOPMENT');
+ if(!['initialize','start-experimental','prepare-validation','register-protocol','predictive-proof','approve-proof','evaluate','collect','verify','backup','restore','status'].includes(values.command!))throw Error('NO_START_COMMAND_IN_DEVELOPMENT');
  if(values.command==='restore'){if(!values.input)throw Error('BACKUP_INPUT_REQUIRED');const key=process.env.COUNCIL_STATE_KEY||'';if(!/^[a-f0-9]{64}$/i.test(key))throw Error('STATE_KEY_REQUIRED');restoreCheckpoint(values.input,resolve(values.db),values.experiment!,Buffer.from(key,'hex'));return;}
  const repo=new Phase6Repository(resolve(values.db));try{
   let failure:unknown=null;
+  if(values.command==='start-experimental'){
+   if(!values.input||!values.budget)throw Error('EXPLICIT_START_AND_BUDGET_REQUIRED');
+   const owner=JSON.parse(readFileSync(values.input,'utf8')),budget=JSON.parse(readFileSync(values.budget,'utf8'));
+   repo.initialize(values.experiment!,'LIVE');const market=new Markets(new PublicDataStore(repo) as unknown as Repository,providerTransport(repo));
+   console.log(JSON.stringify(startExperimental(repo,values.experiment!,owner,budget,await market.fx(),execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim())));
+   notifyLater(repo,values.experiment!,'MEETING_START','experimental-start','Phase 6 lancée : sept jours, MAIN 1 000 € fictifs. Modèles expérimentaux, non validés. Budget Azure 100 € / 20 € par jour.');
+  }
   if(values.command==='prepare-validation'){
    if(!values.input)throw Error('CAMPAIGN_CONFIGURATION_REQUIRED');
    const prior=repo.one('SELECT payload FROM p6_meta WHERE key=?','frozen:research:'+values.experiment),configuration=JSON.parse(readFileSync(values.input,'utf8'));

@@ -59,18 +59,19 @@ export async function evaluateFrame(repo:Phase6Repository,experiment:string,inpu
  const championRow=repo.one('SELECT payload FROM p6_meta WHERE key=?','frozen:champions:'+experiment),championId=championRow?JSON.parse(championRow.payload)[input.market.category]:null;
  const champion=championId?repo.method(championId):null;
  const mainQualified=!!champion&&champion.status==='APPROVED'&&champion.payload.quant_code===quantCode&&digest(champion.payload.scope)===digest(scope)&&!!champion.payload.validation_certificate;
+ const experimental=repo.experimentalAuthorized(experiment);
  const pCalibrated=mainQualified?calibrated(champion.payload.calibrator,pQuant):null;
  const outputs=[];
  for(const portfolio of Portfolios){
   const method=portfolio==='MAIN'&&championId?championId:input.market.category+':'+portfolio+':'+modelVersion.slice(0,16);if(!(portfolio==='MAIN'&&championId))repo.registerMethod(method,{domain:input.market.category,portfolio,version:modelVersion,quant_code:quantCode,scope,status_note:'No approval by implementation'});
-  const probability=portfolio==='MAIN'?pCalibrated:portfolio==='SHADOW_QUANT'?pQuant:portfolio==='SHADOW_BASELINE'?pMarket:portfolio==='SHADOW_LLM'?llm?.probability??null:portfolio==='SHADOW_HYBRID'?pHybrid:null;
+  const probability=portfolio==='MAIN'?(mainQualified?pCalibrated:experimental?pQuant:null):portfolio==='SHADOW_QUANT'?pQuant:portfolio==='SHADOW_BASELINE'?pMarket:portfolio==='SHADOW_LLM'?llm?.probability??null:portfolio==='SHADOW_HYBRID'?pHybrid:null;
   if(portfolio==='SHADOW_QUANT'&&probability!==null&&e.mode==='RESEARCH'){
    const campaign=repo.one('SELECT payload FROM p6_meta WHERE key=?','frozen:research:'+experiment),protocol=campaign&&JSON.parse(campaign.payload).validation_protocol;
    if(protocol&&Date.now()<Date.parse(protocol.test_start)&&!repo.one('SELECT payload FROM p6_meta WHERE key=?','approval-protocol:'+method)){
     registerProtocol(repo,method,{...protocol,registered_at:new Date().toISOString(),owner_authorized:true});if(repo.method(method).status==='RESEARCH')changeMethod(repo,method,'SHADOW',{preregistered:true,experiment});
    }
   }
-  const values={p_market:pMarket,p_model_raw:pQuant,p_model_calibrated:pCalibrated,p_llm_raw:llm?.probability??null,p_hybrid:pHybrid,p_yes:probability,uncertainty:null,model_version:modelVersion,quant_result:result,hybrid_weights:hybrid?.weights??null,hybrid_note:'Combination requires an imported validation artifact; no fabricated hybrid forecast.',llm_status:llmStatus,llm_reason:llm?.reason??null,llm_origin:llmOrigin,llm_model:options.azure?.identity()??null};
+  const values={experimental,predictive_validated:mainQualified,p_market:pMarket,p_model_raw:pQuant,p_model_calibrated:pCalibrated,p_llm_raw:llm?.probability??null,p_hybrid:pHybrid,p_yes:probability,uncertainty:null,model_version:modelVersion,quant_result:result,hybrid_weights:hybrid?.weights??null,hybrid_note:'Combination requires an imported validation artifact; no fabricated hybrid forecast.',llm_status:llmStatus,llm_reason:llm?.reason??null,llm_origin:llmOrigin,llm_model:options.azure?.identity()??null};
   repo.saveForecast(f.id,method,portfolio,values);const id=digest({experiment,portfolio,frame:f.id});
   const previous=repo.one('SELECT state FROM p6_decisions WHERE id=?',id);if(previous&&['EXECUTED','OBSERVATION_ONLY','REJECTED','EXPIRED','QUARANTINED'].includes(previous.state)){outputs.push({portfolio,state:previous.state,duplicate:true});continue;}
   const sequence=['DISCOVERED','DATA_PENDING','DATA_VALIDATED','FORECAST_COMPUTED','CALIBRATION_CHECKED','PROPOSAL_READY','REVIEWED','RISK_CHECKED','EXECUTION_CHECKED','EXECUTED'];
@@ -82,7 +83,7 @@ export async function evaluateFrame(repo:Phase6Repository,experiment:string,inpu
   if(f.payload.quality.status!=='VALIDATED'){end(f.payload.quality.code||'SOURCE_INSUFFICIENT');continue;}
   if(!contract.ok){end(contract.code!);continue;}
   advance('DATA_VALIDATED');
-  if(portfolio==='MAIN'&&!mainQualified){end('MODEL_UNVALIDATED');continue;}
+  if(portfolio==='MAIN'&&!mainQualified&&!experimental){end('MODEL_UNVALIDATED');continue;}
   if(portfolio==='SHADOW_CASH'){end('CASH_REFERENCE');continue;}
   if(probability===null){end(portfolio==='SHADOW_LLM'?llmStatus:'NO_SUPPORTED_FORECAST');continue;}
   if(repo.one('SELECT id FROM p6_positions WHERE experiment=? AND portfolio=? AND (market=? OR event=?)',experiment,portfolio,input.market.id,input.market.group)){end('DUPLICATE_EVENT');continue;}

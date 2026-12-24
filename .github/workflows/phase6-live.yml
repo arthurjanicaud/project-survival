@@ -1,0 +1,88 @@
+name: Phase 6 seven-day experimental paper competition
+on:
+  workflow_dispatch:
+    inputs:
+      start:
+        description: Explicit owner START, idempotent, 168 hours, paper money only
+        type: boolean
+        default: false
+  schedule:
+    - cron: '7,17,27,37,47,57 * * * *'
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: phase6-durable-state-writer
+  cancel-in-progress: false
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+      COUNCIL_STATE_KEY: ${{ secrets.COUNCIL_STATE_KEY }}
+      AZURE_OPENAI_ENDPOINT: ${{ secrets.AZURE_OPENAI_ENDPOINT }}
+      AZURE_OPENAI_API_KEY: ${{ secrets.AZURE_OPENAI_API_KEY }}
+      COUNCIL_NTFY_TOPIC: ${{ secrets.COUNCIL_NTFY_TOPIC }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Gate without resetting a running experiment
+        id: gate
+        env:
+          START: ${{ inputs.start && 'true' || 'false' }}
+        run: |
+          python - <<'PY'
+          import json,os,urllib.request
+          from datetime import datetime,timezone
+          from operations.phase6_live import active
+          enabled=os.environ['START']=='true'
+          if not enabled:
+              url='https://raw.githubusercontent.com/arthurjanicaud/project-survival/refs/heads/phase6-state/data/phase6/state.json?at='+datetime.now(timezone.utc).isoformat()
+              with urllib.request.urlopen(url,timeout=30) as r: state=json.load(r)
+              enabled=active(state)
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f: f.write('active='+str(enabled).lower()+'\n')
+          print('Phase 6 live cycle enabled:',enabled)
+          PY
+      - uses: actions/setup-node@v4
+        if: steps.gate.outputs.active == 'true'
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        if: steps.gate.outputs.active == 'true'
+        with:
+          python-version: '3.12'
+      - run: pip install httpx python-dotenv
+        if: steps.gate.outputs.active == 'true'
+      - run: npm ci
+        if: steps.gate.outputs.active == 'true'
+        working-directory: council
+      - name: Restore authenticated state and archive finished research on explicit START
+        id: restored
+        if: steps.gate.outputs.active == 'true'
+        working-directory: council
+        run: node --import tsx src/phase6/remote-cli.ts --command restore --experiment survival-006-live --db ../data/phase6/remote.sqlite --checkout ../data/phase6-checkout ${{ inputs.start && '--bootstrap-experimental' || '' }}
+      - name: START once with fresh reference FX and separate approved live budget
+        if: steps.restored.outcome == 'success' && inputs.start
+        working-directory: council
+        run: node --import tsx src/phase6/cli.ts --command start-experimental --experiment survival-006-live --db ../data/phase6/remote.sqlite --input ../config/phase6-start.json --budget ../config/phase6-live-budget.json
+      - name: Persist START before any analysis
+        if: steps.restored.outcome == 'success' && inputs.start
+        working-directory: council
+        run: node --import tsx src/phase6/remote-cli.ts --command publish --experiment survival-006-live --db ../data/phase6/remote.sqlite --checkout ../data/phase6-checkout
+      - name: Execute one real-time cycle with council and official settlements
+        if: steps.restored.outcome == 'success'
+        run: python -u -m operations.phase6_live --db data/phase6/remote.sqlite ${{ inputs.start && '--immediate' || '' }}
+      - name: Persist even a partial cycle with actual errors
+        id: published
+        if: always() && steps.restored.outcome == 'success'
+        working-directory: council
+        run: node --import tsx src/phase6/remote-cli.ts --command publish --experiment survival-006-live --db ../data/phase6/remote.sqlite --checkout ../data/phase6-checkout
+      - name: Download uploaded checkpoint and independently verify balances
+        if: always() && steps.published.outcome == 'success'
+        working-directory: council
+        run: node --import tsx src/phase6/remote-cli.ts --command restore --experiment survival-006-live --db ../data/phase6/verified.sqlite --checkout ../data/phase6-checkout --prune
+      - name: Relay until calendar closure and remaining official settlements
+        if: always() && steps.published.outcome == 'success'
+        run: python -m operations.phase6_live --relay
