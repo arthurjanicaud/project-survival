@@ -1,5 +1,22 @@
 import type {FrameInput} from './orchestration';
 import {digest} from './schema';
+import {D,execute} from '../finance';
+
+export function councilMarket(input:FrameInput, budget:string, probability:number){
+ const sides=(['YES','NO'] as const).map(side=>{
+  const book=input.market.books[side];
+  const ask=book?.asks[0]?.price;
+  const preview=book&&ask?execute(book,budget,ask,input.cutoff):null;
+  const p=side==='YES'?probability:1-probability;
+  const unitCost=preview?.fills.length?D(preview.spent).div(preview.quantity):null;
+  return {side,outcome:input.market.outcome_labels?.[side]??side,probability:p,
+   ask:ask??null,observed_at:book?.observed_at??null,minimum_shares:book?.minimum??null,
+   quote:preview?{status:preview.status,reason:preview.reason,shares:preview.quantity,fees:preview.fees,total:preview.spent,
+    cost_per_share:unitCost?.toFixed()??null,estimated_edge_after_fees:unitCost?D(p).minus(unitCost).toFixed():null}:null};
+ });
+ return {question:input.market.question,contract:input.contract,sides,quote_unit:'USD de référence',
+  history:independentContext(input).context.history.map(team=>({...team,recent:team.recent.slice(-3)}))};
+}
 /** Summaries are arithmetic descriptions, never a hidden model probability or invented injury adjustment. */
 export function independentContext(input:FrameInput){
  const rows=input.history.filter(r=>Date.parse(r.available_at)<=Date.parse(input.cutoff));

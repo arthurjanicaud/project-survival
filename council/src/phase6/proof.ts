@@ -28,7 +28,7 @@ export function methodDataset(repo:Phase6Repository,method:string,at=new Date().
 /** This creates evidence from immutable database facts and actual executions,
  * never from supplied score assertions. It does not promote or start MAIN. */
 export async function buildPredictiveProof(repo:Phase6Repository,experiment:string,method:string,windows:{train_end:string;validation_end:string;test_end:string},at=new Date().toISOString()){
- const e=repo.experiment(experiment);if(e.mode!=='RESEARCH')throw Error('REAL_RESEARCH_PROOF_REQUIRED');
+ const e=repo.experiment(experiment);if(e.mode!=='RESEARCH'&&!repo.experimentalAuthorized(experiment))throw Error('REAL_RESEARCH_PROOF_REQUIRED');
  const protocolRow=repo.one('SELECT payload FROM p6_meta WHERE key=?','approval-protocol:'+method);if(!protocolRow)throw Error('NO_PREREGISTERED_APPROVAL');const protocol=JSON.parse(protocolRow.payload);
  if(!Object.entries(windows).every(([key,value])=>protocol[key]===value))throw Error('UNRESERVED_VALIDATION_WINDOW');
  if(!(Date.parse(windows.train_end)<Date.parse(windows.validation_end)&&Date.parse(windows.validation_end)<=Date.parse(protocol.test_start)&&Date.parse(protocol.test_start)<Date.parse(windows.test_end)&&Date.parse(windows.test_end)<=Date.parse(at)))throw Error('INVALID_VALIDATION_WINDOW');

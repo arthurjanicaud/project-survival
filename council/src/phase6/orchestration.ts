@@ -10,7 +10,7 @@ import {Phase6Repository} from './repository';
 import {matchContract} from './identity';
 import {Phase6Azure,ForecastOpinion} from './azure';
 import {Review,reviewWithAmendment,Arbitration,arbitrateDossier} from './council';
-import {independentContext,councilForecast} from './context';
+import {independentContext,councilForecast,councilMarket} from './context';
 import {calibrated} from './launch';
 import {registerProtocol,changeMethod} from './registry';
 import {BASKETBALL_SCOPE_VERSION} from './market-scope';
@@ -43,7 +43,7 @@ export async function evaluateFrame(repo:Phase6Repository,experiment:string,inpu
  if(f.payload.quality.status==='VALIDATED'&&contract.ok)result=await computeQuant({domain:input.market.category,history:input.history,parameters:input.parameters,cutoff:input.cutoff});
  let pQuant:number|null=typeof result.probability==='number'?result.probability:null;
  if(result.probabilities&&input.target!==undefined)pQuant=result.probabilities[input.target]??null;
- let llm:any=null,llmStatus='AZURE_BUDGET_NOT_APPROVED',llmOrigin:any=null;
+ let llm:any=null,llmStatus=options.azure?'NOT_REQUESTED_INSUFFICIENT_EVIDENCE':'AZURE_BUDGET_NOT_APPROVED',llmOrigin:any=null;
  if(options.azure&&contract.ok&&f.payload.quality.status==='VALIDATED'){
   const packed=independentContext(input),cacheKey='llm-material:'+digest({material:packed.material,model:options.azure.identity()}),pending=JSON.stringify({status:'PENDING',owner:crypto.randomUUID(),frame:f.id,at:input.cutoff});let acquired=false;
   try{
@@ -65,6 +65,14 @@ export async function evaluateFrame(repo:Phase6Repository,experiment:string,inpu
  for(const portfolio of Portfolios){
   const method=portfolio==='MAIN'&&championId?championId:input.market.category+':'+portfolio+':'+modelVersion.slice(0,16);if(!(portfolio==='MAIN'&&championId))repo.registerMethod(method,{domain:input.market.category,portfolio,version:modelVersion,quant_code:quantCode,scope,status_note:'No approval by implementation'});
   const probability=portfolio==='MAIN'?(mainQualified?pCalibrated:experimental?pQuant:null):portfolio==='SHADOW_QUANT'?pQuant:portfolio==='SHADOW_BASELINE'?pMarket:portfolio==='SHADOW_LLM'?llm?.probability??null:portfolio==='SHADOW_HYBRID'?pHybrid:null;
+  if(portfolio==='SHADOW_QUANT'&&probability!==null&&experimental&&!repo.one('SELECT payload FROM p6_meta WHERE key=?','approval-protocol:'+method)){
+   const registeredAt=new Date();
+   const testStart=new Date(Math.ceil((registeredAt.getTime()+60000)/3600000)*3600000).toISOString();
+   if(testStart<e.end_at){
+    registerProtocol(repo,method,{registered_at:registeredAt.toISOString(),train_end:e.started_at,validation_end:testStart,test_start:testStart,test_end:e.end_at,minimum_events:100,minimum_trades:10,minimum_net_return:0,owner_authorized:true});
+    if(repo.method(method).status==='RESEARCH')changeMethod(repo,method,'SHADOW',{preregistered:true,experiment});
+   }
+  }
   if(portfolio==='SHADOW_QUANT'&&probability!==null&&e.mode==='RESEARCH'){
    const campaign=repo.one('SELECT payload FROM p6_meta WHERE key=?','frozen:research:'+experiment),protocol=campaign&&JSON.parse(campaign.payload).validation_protocol;
    if(protocol&&Date.now()<Date.parse(protocol.test_start)&&!repo.one('SELECT payload FROM p6_meta WHERE key=?','approval-protocol:'+method)){
@@ -95,12 +103,12 @@ export async function evaluateFrame(repo:Phase6Repository,experiment:string,inpu
   if(portfolio==='MAIN'&&(!options.council||!options.azure)){end('COUNCIL_UNAVAILABLE');continue;}
   advance('PROPOSAL_READY');
   let executionChoice=choice,executionStake=D('10').mul(e.fx).toFixed(),executionLimit=choice.price.toFixed();
-  if(portfolio==='SHADOW_QUANT'){
+  if(portfolio==='SHADOW_QUANT'||portfolio==='MAIN'){
    const preview=execute(choice.book,executionStake,executionLimit,input.cutoff);if(!preview.fills.length){end(preview.reason);continue;}
    const risk=repo.exposure(experiment,portfolio,method,input.cutoff,{cost:preview.spent,domain:input.market.category,event:input.market.group,sources:[...new Set(input.observations.map(o=>o.source))],model:modelVersion,method});if(!risk.allowed){end(risk.code!);continue;}
   }
   const auditOnly=shadowCampaign&&portfolio==='SHADOW_QUANT',needsCouncil=portfolio==='MAIN'||portfolio==='SHADOW_HYBRID'||auditOnly;
-  if(options.council&&options.azure&&needsCouncil){const proposal={market:input.market.id,side:choice.side,amount:D('10').mul(e.fx).toFixed(),limit:choice.price.toFixed(),version:1,model_probability:probability};let reviewed=await reviewWithAmendment(repo,f.id,proposal,{observations:input.observations,forecast:councilForecast(values),exposure:Object.fromEntries(Object.entries(repo.snapshot(experiment).portfolios.find(p=>p.id===portfolio)!).filter(([key])=>key!=='positions'))},(actor,context)=>options.azure!.ask(f.id,actor,context,Review));if(reviewed.tally.decision==='CHAIR_REVIEW')reviewed=await arbitrateDossier(repo,reviewed.id,context=>options.azure!.ask(f.id,'CHAIR',context,Arbitration));if(auditOnly){repo.event(id+':council-ablation',experiment,'COUNCIL_RESEARCH_REVIEW',{review:reviewed.id,decision:reviewed.tally.decision,quant_execution_independent:true});advance('REVIEWED',{audit_only:true,review:reviewed.id});}else{if(reviewed.tally.decision!=='APPROVE'){end('COUNCIL_'+reviewed.tally.decision);continue;}const side=reviewed.proposal.side as 'YES'|'NO',book=input.market.books[side];if(!book){end('INSUFFICIENT_LIQUIDITY');continue;}executionChoice={...choice,side,book,p:side==='YES'?probability:1-probability};executionStake=reviewed.proposal.amount;executionLimit=reviewed.proposal.limit;advance('REVIEWED',reviewed);}}
+  if(options.council&&options.azure&&needsCouncil){const proposal={market:input.market.id,side:choice.side,amount:D('10').mul(e.fx).toFixed(),limit:choice.price.toFixed(),version:1,model_probability:probability};let reviewed=await reviewWithAmendment(repo,f.id,proposal,{mandate:experimental?'Expérience autorisée en argent fictif. La validation hors échantillon et la calibration sont encore inconnues. Ce statut est une limite commune connue et ne suffit pas à justifier une abstention. Évalue les faits et les coûts du dossier. Vote FOR ou AGAINST si tu peux juger, avec une raison spécifique. ABSTAIN seulement si une donnée indispensable manque et empêche de te prononcer.':null,market:councilMarket(input,proposal.amount,probability),observations:input.observations,forecast:councilForecast(values),exposure:Object.fromEntries(Object.entries(repo.snapshot(experiment).portfolios.find(p=>p.id===portfolio)!).filter(([key])=>key!=='positions'))},(actor,context)=>options.azure!.ask(f.id,actor,context,Review));if(reviewed.tally.decision==='CHAIR_REVIEW')reviewed=await arbitrateDossier(repo,reviewed.id,context=>options.azure!.ask(f.id,'CHAIR',context,Arbitration));if(auditOnly){repo.event(id+':council-ablation',experiment,'COUNCIL_RESEARCH_REVIEW',{review:reviewed.id,decision:reviewed.tally.decision,quant_execution_independent:true});advance('REVIEWED',{audit_only:true,review:reviewed.id});}else{if(reviewed.tally.decision!=='APPROVE'){end('COUNCIL_'+reviewed.tally.decision);continue;}const side=reviewed.proposal.side as 'YES'|'NO',book=input.market.books[side];if(!book){end('INSUFFICIENT_LIQUIDITY');continue;}executionChoice={...choice,side,book,p:side==='YES'?probability:1-probability};executionStake=reviewed.proposal.amount;executionLimit=reviewed.proposal.limit;advance('REVIEWED',reviewed);}}
   else advance('REVIEWED',{...values,review:'Deterministic comparator path; no fabricated council speeches or votes.'});
   try{
    let executionAt=input.cutoff;

@@ -74,6 +74,10 @@ jobs:
       - name: Execute one real-time cycle with council and official settlements
         if: steps.restored.outcome == 'success'
         run: python -u -m operations.phase6_live --db data/phase6/remote.sqlite ${{ inputs.start && '--immediate' || '' }}
+      - name: Score settled forecasts without Azure or trading
+        if: always() && steps.restored.outcome == 'success'
+        working-directory: council
+        run: node --import tsx src/phase6/validate-models.ts --experiment survival-006-live --db ../data/phase6/remote.sqlite --output ../output/phase6-model-validation/report.json --daily
       - name: Persist even a partial cycle with actual errors
         id: published
         if: always() && steps.restored.outcome == 'success'
