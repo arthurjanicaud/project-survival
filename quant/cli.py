@@ -5,6 +5,9 @@ from . import models
 
 
 def compute(request):
+    if request.get('task') == 'historical_sport_results':
+        from .historical import evaluate_archive
+        return evaluate_archive(request['rows'])
     if request.get('task') == 'paired_scores':
         from .validation import paired
         return paired(request['rows'])

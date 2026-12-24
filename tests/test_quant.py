@@ -106,3 +106,15 @@ def test_validation_weights_reject_labels_available_after_the_cutoff():
     rows = [{'event_id': str(i), 'partition': 'VALIDATION', 'p_model': .6, 'p_market': .5, 'p_llm': .55, 'outcome': 1, 'label_available_at': '2027-01-01T00:00:00Z'} for i in range(40)]
     with pytest.raises(ValueError, match='LEAKAGE'): fit_market_weight(rows, '2026-12-01T00:00:00Z')
     with pytest.raises(ValueError, match='LEAKAGE'): fit_hybrid_weights(rows, '2026-12-01T00:00:00Z')
+def test_historical_replay_waits_for_past_results_and_counts_each_game_once():
+    from datetime import datetime, timedelta, timezone
+    from quant.historical import evaluate_archive
+
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    rows = [dict(event_id=str(i), event_at=(start + timedelta(days=i)).isoformat(),
+                 domain='basketball', competition='league', a='home', b='away', outcome_a=i % 2)
+            for i in range(13)]
+    scores = evaluate_archive(list(reversed(rows)))['leagues'][0]['scores']
+    # Exact-boundary results are excluded, so only two games have ten earlier results at 24h.
+    assert [score['coverage'] for score in scores] == [2, 1, 0]
+    assert scores[-1]['comparison']['model']['brier'] is None

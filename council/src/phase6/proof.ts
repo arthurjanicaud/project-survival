@@ -2,18 +2,19 @@ import {D} from '../finance';
 import {Phase6Repository} from './repository';
 import {digest} from './schema';
 import {computeQuant} from './orchestration';
-import {ValidationEvidence} from './registry';
+import {ValidationEvidence,approvalProtocol} from './registry';
 import {basketballWinnerScope} from './market-scope';
 
 /** Use every first forecast per event, including unbet events. Later forecasts
  * cannot retrospectively replace a poor first forecast in the reserved TEST. */
-export function methodDataset(repo:Phase6Repository,method:string,at=new Date().toISOString()){
+export function methodDataset(repo:Phase6Repository,method:string,at=new Date().toISOString(),since?:string){
  const m=repo.method(method);if(m.payload.portfolio!=='SHADOW_QUANT')throw Error('QUANT_PROOF_REQUIRES_QUANT_METHOD');
  const rows:any[]=[],pending:any[]=[],voids:any[]=[],unsupported:any[]=[],seen=new Set<string>();
  for(const r of repo.rows('SELECT f.*,x.payload AS facts,x.cutoff FROM p6_forecasts f JOIN p6_frames x ON x.id=f.frame WHERE f.method=? ORDER BY x.cutoff,f.id',method)){
   const forecast=JSON.parse(r.payload),facts=JSON.parse(r.facts);if(r.hash!==digest(forecast)||facts.features.quant_code!==m.payload.quant_code)throw Error('PROOF_PROVENANCE_MISMATCH');
   if(forecast.p_yes===null||forecast.p_market===null||Date.parse(r.cutoff)>Date.parse(at))continue;
   if(facts.market.category==='basketball'&&!basketballWinnerScope(facts.market)){unsupported.push({frame:r.frame,market_id:facts.market.id,event_id:facts.event,at:r.cutoff,question:facts.market.question,reason:'BASKETBALL_OUTCOME_SCOPE_MISMATCH'});continue;}
+  if(since&&Date.parse(r.cutoff)<Date.parse(since))continue;
   if(seen.has(facts.event))continue;
   if(facts.quality.status!=='VALIDATED')throw Error('UNQUALIFIED_PROOF_FORECAST');seen.add(facts.event);
   const base={event_id:facts.event,market_id:facts.market.id,at:r.cutoff,p_model:forecast.p_yes,p_market:forecast.p_market,p_llm:forecast.p_llm_raw??null,frame:r.frame};
@@ -29,10 +30,10 @@ export function methodDataset(repo:Phase6Repository,method:string,at=new Date().
  * never from supplied score assertions. It does not promote or start MAIN. */
 export async function buildPredictiveProof(repo:Phase6Repository,experiment:string,method:string,windows:{train_end:string;validation_end:string;test_end:string},at=new Date().toISOString()){
  const e=repo.experiment(experiment);if(e.mode!=='RESEARCH'&&!repo.experimentalAuthorized(experiment))throw Error('REAL_RESEARCH_PROOF_REQUIRED');
- const protocolRow=repo.one('SELECT payload FROM p6_meta WHERE key=?','approval-protocol:'+method);if(!protocolRow)throw Error('NO_PREREGISTERED_APPROVAL');const protocol=JSON.parse(protocolRow.payload);
+ const protocol=approvalProtocol(repo,method);if(!protocol)throw Error('NO_PREREGISTERED_APPROVAL');
  if(!Object.entries(windows).every(([key,value])=>protocol[key]===value))throw Error('UNRESERVED_VALIDATION_WINDOW');
  if(!(Date.parse(windows.train_end)<Date.parse(windows.validation_end)&&Date.parse(windows.validation_end)<=Date.parse(protocol.test_start)&&Date.parse(protocol.test_start)<Date.parse(windows.test_end)&&Date.parse(windows.test_end)<=Date.parse(at)))throw Error('INVALID_VALIDATION_WINDOW');
- const dataset=methodDataset(repo,method,at),testStart=Date.parse(protocol.test_start),testEnd=Date.parse(windows.test_end);
+ const dataset=methodDataset(repo,method,at,protocol.revision===2?protocol.test_start:undefined),testStart=Date.parse(protocol.test_start),testEnd=Date.parse(windows.test_end);
  // When validation ends before TEST starts, deliberately purge the gap.
  dataset.rows=dataset.rows.filter(r=>Date.parse(r.at)<Date.parse(windows.validation_end)||Date.parse(r.at)>=testStart);
  const statistical=await computeQuant({task:'validation',dataset,...windows}),selected=statistical.comparisons.quant_raw;

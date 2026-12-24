@@ -17,13 +17,13 @@ import {BASKETBALL_SCOPE_VERSION} from './market-scope';
 
 const root=fileURLToPath(new URL('../../../',import.meta.url));
 const quantCode=digest(readFileSync(join(root,'quant/models.py'),'utf8').replace(/\r\n/g,'\n'));
-export async function computeQuant(request:unknown){
+export async function computeQuant(request:unknown,timeout=30000){
  const python=process.env.SURVIVAL_PYTHON||(process.platform==='win32'&&existsSync(join(root,'.venv/Scripts/python.exe'))?join(root,'.venv/Scripts/python.exe'):'python3');
  // Bound argv/context size; no secrets are sent to the model process.
  const input=JSON.stringify(request);if(input.length>500000)throw Error('QUANT_INPUT_TOO_LARGE');
  const env=Object.fromEntries(Object.entries(process.env).filter(([k,v])=>typeof v==='string'&&!/(TOKEN|PASSWORD|SECRET|API_KEY|STATE_KEY)/.test(k))) as Record<string,string>;
  return await new Promise<any>((resolve,reject)=>{
-  const child=spawn(python,['-m','quant.cli'],{cwd:root,env,windowsHide:true,stdio:['pipe','pipe','pipe']});let stdout='',stderr='';const timer=setTimeout(()=>{child.kill();reject(Error('QUANT_TIMEOUT'));},30000);
+  const child=spawn(python,['-m','quant.cli'],{cwd:root,env,windowsHide:true,stdio:['pipe','pipe','pipe']});let stdout='',stderr='';const timer=setTimeout(()=>{child.kill();reject(Error('QUANT_TIMEOUT'));},timeout);
   child.stdout.on('data',chunk=>{stdout+=chunk;if(stdout.length>1000000){child.kill();reject(Error('QUANT_OUTPUT_TOO_LARGE'));}});child.stderr.on('data',chunk=>{stderr=(stderr+chunk).slice(-2000);});child.stdin.on('error',()=>{});
   child.on('error',e=>{clearTimeout(timer);reject(e);});child.on('close',code=>{clearTimeout(timer);try{if(!stdout.trim())throw Error('QUANT_EMPTY_RESPONSE:exit='+code);const result=JSON.parse(stdout);if(code!==0||!result.ok)throw Error('QUANT_REJECTED_INPUT:'+String(result.code||code));resolve(result.result);}catch(error){reject(error);}});child.stdin.end(input);
  });

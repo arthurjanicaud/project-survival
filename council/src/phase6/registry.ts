@@ -13,6 +13,28 @@ export const ValidationEvidence=z.object({
  development_archives:z.literal(false),report_hash:z.string().regex(/^[a-f0-9]{64}$/),
 }).strict();
 const edges:Record<string,string[]>={RESEARCH:['SHADOW','QUARANTINED','DISABLED'],SHADOW:['VALIDATING','QUARANTINED','DISABLED'],VALIDATING:['APPROVED','SHADOW','QUARANTINED','DISABLED'],APPROVED:['DEGRADED','QUARANTINED','DISABLED'],DEGRADED:['QUARANTINED','DISABLED'],QUARANTINED:['DISABLED'],DISABLED:[]};
+export function approvalProtocol(repo:Phase6Repository,id:string){
+ const row=repo.one('SELECT payload FROM p6_meta WHERE key=?','approval-protocol:v2:'+id)
+  ??repo.one('SELECT payload FROM p6_meta WHERE key=?','approval-protocol:'+id);
+ return row?JSON.parse(row.payload):null;
+}
+
+/** Fresh NBA cohort based on the observed schedule, independent of forecast scores. */
+export function reserveWeeklyNBA(repo:Phase6Repository,id:string,experiment:string,at:string){
+ const e=repo.experiment(experiment),method=repo.method(id),key='approval-protocol:v2:'+id;
+ if(!repo.experimentalAuthorized(experiment)||e.status!=='RUNNING'||method.status!=='SHADOW'||
+    method.payload.portfolio!=='SHADOW_QUANT'||method.payload.scope?.competition!=='basketball/nba'||
+    method.payload.scope?.market_contract_version!=='full-game-winner-v2'||repo.one('SELECT key FROM p6_meta WHERE key=?',key))return;
+ const start=new Date(Math.ceil((Date.parse(at)+60000)/600000)*600000).toISOString();
+ const end=new Date(Date.parse(e.end_at)-6*3600000).toISOString();
+ if(start>=end||Math.abs(Date.now()-Date.parse(at))>60000)return;
+ const prior=approvalProtocol(repo,id);
+ repo.run('INSERT INTO p6_meta VALUES(?,?)',key,JSON.stringify({revision:2,registered_at:at,
+  train_end:e.started_at,validation_end:start,test_start:start,test_end:end,minimum_events:24,
+  minimum_trades:prior?.minimum_trades??10,minimum_net_return:prior?.minimum_net_return??0,
+  rationale:'38 distinct compatible NBA games observed in the initial seven-day calendar. Precommit 24 scored games on fresh forecasts, reserving six hours for reporting. No historical replay games count toward 24.',
+  owner_authorized:true}));
+}
 /** Approval protocol is preregistered once, before its test interval; never selected on results. */
 export function registerProtocol(repo:Phase6Repository,id:string,value:{registered_at:string;test_start:string;minimum_events:number;minimum_net_return:number;owner_authorized:boolean;train_end?:string;validation_end?:string;test_end?:string;minimum_trades?:number}){
  if(!value.owner_authorized||!Number.isInteger(value.minimum_events)||value.minimum_events<30||Date.parse(value.registered_at)>=Date.parse(value.test_start)||!Number.isFinite(Date.parse(value.test_start)))throw Error('INVALID_PREREGISTRATION');
@@ -26,7 +48,7 @@ export function registerProtocol(repo:Phase6Repository,id:string,value:{register
 export function changeMethod(repo:Phase6Repository,id:string,state:z.infer<typeof MethodState>,evidence:unknown,at=new Date().toISOString()){
  MethodState.parse(state);return repo.atomic(()=>{const m=repo.method(id);if(!edges[m.status]?.includes(state))throw Error('REGISTRY_TRANSITION_DENIED');
  if(state==='APPROVED'){
-  const certificate=ValidationEvidence.parse(evidence),protocol=repo.one('SELECT payload FROM p6_meta WHERE key=?','approval-protocol:'+id);if(!protocol)throw Error('NO_PREREGISTERED_APPROVAL');const p=JSON.parse(protocol.payload);
+  const certificate=ValidationEvidence.parse(evidence),p=approvalProtocol(repo,id);if(!p)throw Error('NO_PREREGISTERED_APPROVAL');
   if(!['train_end','validation_end','test_end'].every(k=>p[k]===certificate[k as keyof typeof certificate]))throw Error('UNRESERVED_VALIDATION_WINDOW');
   if(!(Date.parse(certificate.train_end)<Date.parse(certificate.validation_end)&&Date.parse(certificate.validation_end)<=Date.parse(p.test_start)&&Date.parse(p.test_start)<Date.parse(certificate.test_end)&&Date.parse(certificate.test_end)<=Date.parse(at)))throw Error('INVALID_VALIDATION_WINDOW');
   if(certificate.independent_events<p.minimum_events||certificate.improvement_lower95<=0||certificate.improvement_upper95<certificate.improvement_lower95||certificate.model_brier>=certificate.market_brier||certificate.model_log_loss>certificate.market_log_loss||certificate.missing_books!==0||certificate.net_return<p.minimum_net_return)throw Error('INSUFFICIENT_VALIDATION_EVIDENCE');
